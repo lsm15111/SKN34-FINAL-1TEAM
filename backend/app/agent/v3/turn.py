@@ -160,7 +160,7 @@ async def run_turn(
     leak = ""  # 지시문 누출 검사에 쓸 지시문
     sp = registered().get(task.trades[0]) if g.route == "trade" and task.trades else None
     if ctx.mode == "llm" and sp is not None and sp.run_llm is not None:
-        # 공종 판단 루프(docs/v3/floor-agent.md 4.2). 실패하면 규칙 흐름 답 그대로(다시 쓰기 안 함)
+        # 공종 판단 루프(agent_loop). 실패하면 규칙 흐름 답 그대로(다시 쓰기 안 함)
         new = await sp.run_llm(task, kb, part)
         if new is not None:
             part = new
