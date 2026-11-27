@@ -7,7 +7,7 @@
 import re
 
 from app.agent.v3 import templates
-from app.agent.v3.answer import KB, Part, Task, calc_box, knowledge, line_box
+from app.agent.v3.answer import KB, Part, Task, calc_box, knowledge, line_box, use_card
 from app.agent.v3.schemas import CalcBox, Choice, StandardLineFact, UiCard
 from app.knowledge import bm25
 from app.knowledge.suggest import COMMON
@@ -19,6 +19,8 @@ VENDOR_QUOTE_Q = re.compile(
     r"실측\s*견적서?|받은\s*견적서|견적서\s*(?:두|세|2|3)\s*(?:곳|장|개)|비교"
 )
 VAT_Q = re.compile(r"부가세|공급가|VAT", re.IGNORECASE)
+FLOOR_Q = re.compile(r"바닥|마루|장판|데코타일")
+FLOOR_QUOTE_CARD = "floor.price.quote-check"
 # 줄 이름에 없는 말 → 줄 이름 낱말 (화면 말 그대로)
 ALIAS = {
     "뜯": "철거",
@@ -111,6 +113,10 @@ def run(task: Task, kb: KB) -> Part:
         part.cards.append(
             UiCard(kind="next_step", choices=[Choice(text="실측 견적서 비교", action="quotes")])
         )
+        # 바닥 견적서는 금액 비교 대신 볼 항목(자재 · 철거 · 바탕 · 걸레받이 · 보양) 카드를 붙여요
+        check = kb.cards.by_id.get(FLOOR_QUOTE_CARD)
+        if check is not None and ("floor" in task.trades or FLOOR_Q.search(q)):
+            use_card(part, kb, check, route="quote_explanation", trade="floor", facts=f)
     else:
         ln = match_line(q, st.lines)
         if ln is not None:
