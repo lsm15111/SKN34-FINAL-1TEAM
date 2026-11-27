@@ -3,7 +3,7 @@
 - 결론: 담당이 만든 첫 문장을 그대로 올린다(새 글을 짓지 않음).
 - 이 집 견적서 카드: 질문과 맞는 표준견적서 줄을 계산 엔진 값 그대로 옮긴다(수량 · 단가 · 금액). 금액을 만들지 않는다.
 - 업체에 요청할 말: 정해 둔 정중한 부탁 2줄. 숫자는 그 줄의 계산 값 글자만, 계산 값이 없으면 숫자를 쓰지 않는다.
-  판정(하자예요 · 보상하세요)은 쓰지 않는다. 도배 · 목공 질문 · 이 집 견적서 줄 질문에만 붙인다(가이드 · 범위 밖은 비움).
+  판정(하자예요 · 보상하세요)은 쓰지 않는다. 도배 · 목공 · 바닥 질문 · 이 집 견적서 줄 질문에만 붙인다(가이드 · 범위 밖은 비움).
 """
 
 import re
@@ -14,7 +14,7 @@ from app.agent.v3.schemas import AgentAnswer, CompareTable, StandardLineFact, Ta
 from app.agent.v3.templates import EXTRACT_SUMMARY_LEAD, josa
 
 ON_ROUTES = ("trade", "quote_explanation")
-ON_TRADES = ("dobae", "mokgong")
+ON_TRADES = ("dobae", "mokgong", "floor")
 PROBLEM = re.compile(
     r"곰팡|들뜸|들떠|들뜨|금\s*갔|갈라|누수|물\s*자국|결로|썩|깨짐|깨졌|벗겨|안\s*닫|흔들|그을|냄새|벌어|빈\s*소리|하자|보수|울어|운\s*곳"
 )
@@ -42,6 +42,23 @@ PROBLEM_NAME = {
     "벌어": "벌어진 틈",
     "울어": "벽지가 운 곳",
     "운": "벽지가 운 곳",
+}
+# 바닥 질문(공종 floor)의 문제 낱말 · 작업 이름 · 업체에 말할 이름
+FLOOR_PROBLEM = re.compile(PROBLEM.pattern + r"|들떴|삐걱|단차|솟|찍혔|찍힌|긁혔|긁힌|변색")
+FLOOR_WORK = re.compile(r"(레벨링|바탕\s*처리|걸레받이|덧방|철거)")
+FLOOR_PROBLEM_NAME = {
+    **PROBLEM_NAME,
+    "들뜸": "바닥 들뜸",
+    "들떠": "바닥 들뜸",
+    "들뜨": "바닥 들뜸",
+    "들떴": "바닥 들뜸",
+    "벌어": "벌어진 이음매",
+    "삐걱": "삐걱거리는 곳",
+    "단차": "높이 차이(단차)",
+    "솟": "솟아오른 곳",
+    "찍": "찍힌 곳",
+    "긁": "긁힌 곳",
+    "변색": "색이 변한 곳",
 }
 STATE_NOTE = {
     "included": "합계에 들어가요",
@@ -92,7 +109,7 @@ def _card(ln: StandardLineFact) -> UiCard | None:
     )
 
 
-def _vendor(q: str, ln: StandardLineFact | None) -> tuple[str, ...]:
+def _vendor(q: str, ln: StandardLineFact | None, floor: bool = False) -> tuple[str, ...]:
     """업체에 그대로 보낼 정중한 부탁 2줄(고객이 먼저 줄 것 하나 · 마지막은 견적서에 적어 달라)."""
     if ln is not None:
         name = ln.name
@@ -107,21 +124,23 @@ def _vendor(q: str, ln: StandardLineFact | None) -> tuple[str, ...]:
                 "실측 날 집을 보시고 대략적인 범위를 알려 주실 수 있을까요?"
             )
         return (first, f"정해진 작업 범위와 금액을 {name} 줄에 나눠 견적서에 적어 주세요.")
-    work = WORK.search(q)
-    bad = PROBLEM.search(q)
+    work = (FLOOR_WORK if floor else WORK).search(q)
+    bad = (FLOOR_PROBLEM if floor else PROBLEM).search(q)
+    names = FLOOR_PROBLEM_NAME if floor else PROBLEM_NAME
+    photo = "바닥 사진" if floor else "벽 사진"
     if bad and not PERIOD.search(
         q
     ):  # '보수 기간은 언제까지?'처럼 기간을 물으면 원인 확인 부탁이 아니에요
-        stem = next((v for k, v in PROBLEM_NAME.items() if k in bad.group(0)), "")
+        stem = next((v for k, v in names.items() if k in bad.group(0)), "")
         what = stem or (work.group(1) if work else "이 부분")
         return (
             f"{josa(what, '이', '가')} 왜 그런지 원인부터 확인해 주실 수 있을까요? 그 자리 사진을 먼저 보내 드릴게요.",
             "어떻게 고칠지와 그 비용을 견적서에 따로 나눠 적어 주세요.",
         )
-    if work:
+    if work and not (floor and PERIOD.search(q)):  # 바닥 기간 질문에 작업 부탁 줄은 딴말이에요
         w = work.group(1)
         return (
-            f"우리 집에 {josa(w, '이', '가')} 필요한지 알고 싶어요. 벽 사진을 보내 드리면 확인해 주실 수 있을까요?",
+            f"우리 집에 {josa(w, '이', '가')} 필요한지 알고 싶어요. {photo}을 보내 드리면 확인해 주실 수 있을까요?",
             f"필요하면 작업 범위와 금액을 견적서에 {w} 줄로 나눠 적어 주세요.",
         )
     return ()
@@ -146,7 +165,8 @@ def shape(ans: AgentAnswer, task: Task, trade: str | None = None) -> AgentAnswer
         # 공종 이름(도배 · 목공)만으로는 줄을 고르지 않아요('도배 얼마예요?'에 벽 도배 줄 하나만 붙지 않게)
         ln = match_line(TRADE_WORD.sub(" ", task.text), task.facts.standard.lines)
     # 칸 답 턴('네' · '거실')은 되물은 원래 질문과 합쳐 부탁 줄을 고른다
-    vendor = _vendor(f"{task.asked} {task.text}" if task.slot else task.text, ln)
+    floor = (trade or (task.trades[0] if task.trades else "")) == "floor"
+    vendor = _vendor(f"{task.asked} {task.text}" if task.slot else task.text, ln, floor)
     card = _card(ln) if ln is not None else None
     if not vendor and card is None:
         return ans

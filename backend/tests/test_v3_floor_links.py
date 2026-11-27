@@ -2,7 +2,7 @@
 
 from test_v3_agent_turn import FACTS, KB
 
-from app.agent.v3 import quote_explain, templates
+from app.agent.v3 import house, quote_explain, templates
 from app.agent.v3.answer import Part, Task
 from app.agent.v3.specialists.floor import agent as floor_agent
 
@@ -29,3 +29,12 @@ def test_vendor_quote_compare_adds_floor_check_card():
     dobae = Task(text="실측 견적서 두 곳 비교는 어떻게 봐요?", route="quote_explanation",
                  trades=["dobae"], policy=[], ctx=None, facts=FACTS)  # fmt: skip
     assert not any("floor" in c for c in quote_explain.run(dobae, KB).used_cards)
+
+
+def test_house_vendor_lines_use_floor_words():
+    bad = house._vendor("마루가 군데군데 들떴어요", None, floor=True)
+    assert bad[0].startswith("바닥 들뜸이 왜 그런지")
+    work = house._vendor("셀프 레벨링이 필요할까요?", None, floor=True)
+    assert "우리 집에 레벨링이 필요한지" in work[0] and "바닥 사진" in work[0]
+    assert house._vendor("벽지가 들떠 있어요", None)[0].startswith("벽지 들뜸")  # 도배는 그대로
+    assert house._vendor("기존 마루 철거까지 하면 기간이 얼마나 늘어요?", None, floor=True) == ()
