@@ -73,6 +73,8 @@ DEFECT = (
 )
 DIY_RISKY = "{ko} 일 중 전기 · 가스 · 구조 · 방수에 닿는 일은 전문 업체에 맡기는 게 안전해요."
 MY_HOUSE = "집 상태는 직접 봐야 정확히 알 수 있어요. 실측 때 업체가 확인해요."
+# 실측 때 업체가 보는 것(TradeSpec.survey). 바닥 담당이 MY_HOUSE 뒤에 붙여요
+SURVEY = "실측 때 업체는 {items_reul} 봐요."
 UNKNOWN = "이 질문은 믿집 자료로 확인하지 못했어요."
 UNKNOWN_WHERE = "{where}에 물어보시면 정확해요."
 ASK_BACK = "어떤 걸 물어보신 건지 골라 주세요."
