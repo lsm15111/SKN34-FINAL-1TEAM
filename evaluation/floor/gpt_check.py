@@ -12,7 +12,7 @@
 - 누적 비용이 --cap 달러를 넘으면 멈춰요.
 
     cd backend
-    .venv/Scripts/python.exe -I -X utf8 ../evaluation/floor/gpt_check.py --run <agent_eval 결과.json> --out <저장소 밖 판정.json>
+    uv run --locked python -I -X utf8 ../evaluation/floor/gpt_check.py --run <agent_eval 결과.json> --out <저장소 밖 판정.json>
 """
 
 import argparse
@@ -138,8 +138,10 @@ def main() -> None:
     if a.solo_from:
         prev = json.loads(a.solo_from.read_text(encoding="utf-8"))["rows"]
         solos = {r["id"]: r["solo"] for r in prev if r.get("solo")}
-    if not a.solo_from and (not settings.llm_live or model not in ev.PRICE):
-        sys.exit("LLM_LIVE=true와 PRICE에 있는 모델이 필요해요")
+    if not settings.llm_live:  # 판정은 늘 LLM 호출이라 --solo-from이어도 LLM_LIVE=true가 필요해요
+        sys.exit("LLM_LIVE=true가 필요해요(LLM 호출 평가)")
+    if not a.solo_from and model not in ev.PRICE:
+        sys.exit("PRICE에 있는 모델이 필요해요")
     qs = {
         json.loads(x)["id"]: json.loads(x)
         for x in (HERE / "questions.jsonl").read_text(encoding="utf-8").splitlines()

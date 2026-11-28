@@ -5,7 +5,7 @@
 ## 문항
 
 - 60문항: dev 40 · 따로 둔 나눔 20, 분류 11개(자재 · 시공 · 순서 · 기간 · 비용 · 하자 · AS · 규정 · 계약 · 관리 · 셀프)
-- 칸: `text`(질문) · `answer`(기대 답) · `evidence`(근거 낱말 규칙) · `expect`(답 · 계산) · `needs_calc`
+- 칸: `text`(질문) · `answer`(기대 답) · `evidence`(근거 낱말 규칙) · `expect`(답 · 계산) · `needs_calc` · `topic`(주제) · `related`(같은 뜻의 v3 질문 번호, 14문항) · `from`(만든 곳)
 - 근거 낱말 규칙: 조각 목록이고, 조각마다 낱말 묶음이 모두 든 글이 하나라도 있으면 그 조각을 찾은 것으로 본다
 
 ## 스크립트
@@ -18,8 +18,8 @@
 
 ```
 cd backend
-.venv/Scripts/python.exe -I -X utf8 ../evaluation/floor/coverage.py --out <저장소 밖 결과.json>
-.venv/Scripts/python.exe -I -X utf8 ../evaluation/floor/agent_eval.py --dry --out <저장소 밖 결과.json>
+uv run --locked python -I -X utf8 ../evaluation/floor/coverage.py --out <저장소 밖 결과.json>
+uv run --locked python -I -X utf8 ../evaluation/floor/agent_eval.py --dry --out <저장소 밖 결과.json>
 ```
 
 LLM 호출 평가는 비용을 알리고 승인받은 뒤 `LLM_LIVE=true`로 돌린다.

@@ -1,4 +1,4 @@
-"""바닥 에이전트(LLM 켬) 60문항 평가. 기준선은 같은 문항의 LLM 끔 답(coverage.md 'v3 한 턴')이에요.
+"""바닥 에이전트(LLM 켬) 60문항 평가. 기준선은 같은 문항의 LLM 끔 답(coverage.py '한 턴')이에요.
 
 - 지식: coverage.py와 같은 dev 자료(저장소 RAG CSV + v3 지식)로 만든 색인 · 카드. DB를 쓰지 않아요.
 - 한 문항: turn.run_turn(mode=llm) 한 번(프로젝트 · 대화 맥락 없음). 같은 문항을 LLM 끔으로도 돌려 나란히 둬요.
@@ -11,7 +11,7 @@
 - 실제 호출: LLM_LIVE=true와 키가 있어야 해요. 누적 비용이 --cap 달러를 넘으면 그 뒤 호출을 막고 멈춰요.
 
     cd backend
-    .venv/Scripts/python.exe -I -X utf8 ../evaluation/floor/agent_eval.py --dry --out <저장소 밖 결과.json>
+    uv run --locked python -I -X utf8 ../evaluation/floor/agent_eval.py --dry --out <저장소 밖 결과.json>
 """
 
 import argparse
@@ -199,7 +199,7 @@ def report(rows: list[dict], meta: dict) -> None:
     pct = cov.pct
     print(f"## 바닥 에이전트 평가({'LLM 호출 없음 · 가짜 응답' if meta['dry'] else 'LLM 켬'})\n")
     print(f"- 문항 {n} · 모델 {meta['model']}(추론 {meta['effort']}) · 지시문 {meta['prompt']}")
-    print("| | LLM 끔 | LLM 켬 |\n| --- | --- | --- |")
+    print("\n| | LLM 끔 | LLM 켬 |\n| --- | --- | --- |")
     for label, f in (
         ("근거 맞는 답", lambda r: r["shown_ok"]),
         ("모름", lambda r: r["how"] == "unknown"),

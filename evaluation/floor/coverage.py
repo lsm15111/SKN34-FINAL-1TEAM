@@ -3,7 +3,7 @@
 LLM · 임베딩 호출 · DB 없음.
 
     cd backend
-    .venv/Scripts/python.exe -I -X utf8 ../evaluation/floor/coverage.py --out <저장소 밖 결과.json>
+    uv run --locked python -I -X utf8 ../evaluation/floor/coverage.py --out <저장소 밖 결과.json>
 
 - 말뭉치: data/processed · data/consult · data/v3/knowledge(요지 + iter2)를 sources.assemble로 읽은 것, 카드는
   app/agent/cards 그대로
