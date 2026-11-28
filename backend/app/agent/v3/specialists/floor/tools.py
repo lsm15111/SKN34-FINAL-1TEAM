@@ -214,14 +214,19 @@ def floor_estimate(args: dict, task: Task, kb: KB, st: State) -> Out:
         "plan": [{"start": b.start.isoformat(), "end": b.end.isoformat()} for b in blocks]
         or NO_CALC,
     }
-    st.calc_refs.extend(r["ref"] for r in out["lines"] if isinstance(out["lines"], list))
+    for r in out["lines"] if isinstance(out["lines"], list) else []:
+        if r["ref"] not in st.calc_refs:  # 두 번 불러도 계산 상자는 한 번
+            st.calc_refs.append(r["ref"])
     return Out(_json(out))
 
 
 def ask_customer(args: dict, task: Task, kb: KB, st: State) -> Out:
-    slot = _slots().get(args.get("slot"))
+    key = args.get("slot")
+    slot = _slots().get(key) if isinstance(key, str) else None
     if slot is None:
         return _err("정해 둔 바닥 칸이 아니에요")
+    if task.slot:  # 칸 답을 받은 턴은 더 묻지 않아요(규칙 흐름과 같음, 되묻기 반복 막기)
+        return _err("이번 턴은 고객이 고른 답이라 더 묻지 않아요")
     if st.ask is not None:
         return _err("한 턴에 한 칸만 되물어요")
     if slot.key == task.slot or slot.key in floor_slots(task) or slot_known(slot.key, task.facts):
@@ -232,7 +237,7 @@ def ask_customer(args: dict, task: Task, kb: KB, st: State) -> Out:
 
 def handoff(args: dict, task: Task, kb: KB, st: State) -> Out:
     code = args.get("trade")
-    if code not in _handoff_codes():
+    if not isinstance(code, str) or code not in _handoff_codes():
         return _err("맡길 수 없는 공종이에요")
     if st.handed is not None:
         return _err("다른 공종은 한 턴에 한 번만 맡겨요")

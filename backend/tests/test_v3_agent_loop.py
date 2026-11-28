@@ -151,6 +151,35 @@ def test_llm_error_returns_none(monkeypatch):
     assert res.part is None and res.why == "llm_error"
 
 
+def test_tool_exception_becomes_error_text_and_loop_goes_on(monkeypatch):
+    from app.agent.v3.specialists.floor import tools
+
+    def broken(args, task, kb, st):
+        raise RuntimeError("x")
+
+    monkeypatch.setitem(tools.RUN, "project_facts", (broken, set()))
+
+    def answer(m):
+        tool = [x for x in m if x["role"] == "tool"]
+        assert "도구를 실행하지 못했어요" in tool[-1]["content"]
+        return _reply("모양 틀림")
+
+    script = Script([_reply(calls=[_call("project_facts", {})]), answer, _reply("또 틀림")])
+    res, _ = _run(_task(), script, monkeypatch)
+    assert res.part is None and res.why == "bad_format"  # 예외가 새지 않고 규칙 흐름 답으로
+
+
+def test_build_error_falls_back_to_rule_answer(monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(agent_loop, "ground", broken)
+    script = Script([_reply(calls=[_call("search_knowledge", {"query": "강마루"})]),
+                     lambda m: _answer_from_last_tool(m)[0]])  # fmt: skip
+    res, _ = _run(_task(), script, monkeypatch)
+    assert res.part is None and res.why == "error"
+
+
 def test_user_message_masks_and_tool_data_is_not_instruction(monkeypatch):
     script = Script([_reply(calls=[_call("search_knowledge", {"query": "강마루"})]), _reply("x"),
                      _reply("y")])  # fmt: skip

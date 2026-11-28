@@ -125,6 +125,35 @@ def test_ask_customer_only_known_empty_slot_once():
     assert not out.ok  # 모은 조건에 있는 칸
 
 
+def test_ask_customer_not_again_on_slot_answer_turn():
+    # 칸 답을 받은 턴에 다른 칸을 또 물으면 원래 질문을 잃고 칸을 번갈아 물을 수 있어요
+    out, body, _ = _call(
+        "ask_customer", {"slot": "floor.maru_type"}, _task(slot="floor.kind", value="마루")
+    )
+    assert not out.ok and "error" in body
+
+
+def test_wrong_type_args_are_refused_not_raised():
+    for name, args in (("ask_customer", {"slot": ["floor.kind"]}),
+                       ("ask_customer", {"slot": {"k": 1}}),
+                       ("handoff", {"trade": ["dobae"]})):  # fmt: skip
+        out, body, _ = _call(name, args)
+        assert not out.ok and "error" in body
+
+
+def test_floor_estimate_twice_keeps_one_calc_ref():
+    facts = ProjectFacts(
+        standard=StandardFacts(total=1, supply=1, vat=0, lines=[
+            StandardLineFact(key="floor_kang", name="강마루", state="included", qty=1.0,
+                             unit="평", unit_price=1, amount=1, trade="floor"),
+        ]),
+    )  # fmt: skip
+    task, st = _task(facts=facts), tools.State()
+    _call("floor_estimate", {}, task, st)
+    _call("floor_estimate", {}, task, st)
+    assert st.calc_refs == ["standard.lines.floor_kang"]
+
+
 def test_handoff_registered_trade_once():
     out, _, _ = _call("handoff", {"trade": "floor"})
     assert not out.ok

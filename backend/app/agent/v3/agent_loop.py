@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from app.agent.v3.specialists import registered
 from app.agent.v3.trades import BY_CODE
 from app.knowledge import bm25
 
+log = logging.getLogger(__name__)
 VERSION = (
     "trade_agent_v3"  # v1 첫 평가(근거 맞는 답 44/60) · v2 첫 문장 답 · 다시 검색 · v3 꼭 알릴 것
 )
@@ -79,7 +81,7 @@ class Toolbox:
 @dataclass
 class Result:
     part: Part | None
-    why: str  # ok · ask · llm_error · over_budget · bad_format · all_dropped
+    why: str  # ok · ask · llm_error · over_budget · bad_format · all_dropped · error
     calls: int = 0
     rounds: int = 0
     tools: list[str] = field(default_factory=list)
@@ -227,7 +229,8 @@ def build(
     """에이전트 글을 검사해 몫으로 만든다. 숫자 · 근거 번호 · 지시문 누출은 check.section이 걸러요."""
     code = free.trade or task.trades[0]
     hits = st.hits
-    boxes = [b for b in (calc_box(r, task.facts) for r in st.calc_refs) if b is not None]
+    refs = dict.fromkeys(st.calc_refs)  # 같은 값은 상자 하나
+    boxes = [b for b in (calc_box(r, task.facts) for r in refs) if b is not None]
     calc_text = " ".join(
         f"{c.label} {c.qty or ''}{c.unit} {c.amount or ''} {c.note}" for c in boxes
     )
@@ -303,9 +306,19 @@ async def run(task: Task, kb: KB, free: Part, box: Toolbox) -> Result:
                     )
                     end = False
                 else:
-                    out = box.call(c["name"], c.get("arguments"), task, kb, st)
-                    res.tools.append(c["name"])
-                    content, end = data_text(out.content), out.end_turn
+                    try:
+                        out = box.call(c["name"], c.get("arguments"), task, kb, st)
+                    except Exception as e:  # noqa: BLE001 - 도구 오류는 오류 글로 돌려주고 루프를 이어 가요
+                        log.warning("판단 루프 도구 오류: %s", type(e).__name__)
+                        out = None
+                    res.tools.append(str(c.get("name")))
+                    if out is None:
+                        content = json.dumps(
+                            {"error": "도구를 실행하지 못했어요"}, ensure_ascii=False
+                        )
+                        end = False
+                    else:
+                        content, end = data_text(out.content), out.end_turn
                     tool_text.append(content)
                 messages.append(
                     {"role": "tool", "tool_call_id": c.get("id") or "", "content": content}
@@ -325,9 +338,14 @@ async def run(task: Task, kb: KB, free: Part, box: Toolbox) -> Result:
                 {"role": "user", "content": FIX},
             ]
             continue
-        res.part, res.dropped = build(
-            task, kb, free, st, sents, prompt, tool_text, box.scope, res.removed
-        )
+        try:
+            res.part, res.dropped = build(
+                task, kb, free, st, sents, prompt, tool_text, box.scope, res.removed
+            )
+        except Exception as e:  # noqa: BLE001 - 검사 · 조립이 깨지면 규칙 흐름 답으로
+            log.warning("판단 루프 답 조립 오류: %s", type(e).__name__)
+            res.part, res.why = None, "error"
+            return res
         res.why = "ok" if res.part is not None else "all_dropped"
         return res
     return res
