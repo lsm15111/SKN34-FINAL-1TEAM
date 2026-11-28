@@ -35,9 +35,7 @@ from app.agent.v3.trades import BY_CODE
 from app.knowledge import bm25
 
 log = logging.getLogger(__name__)
-VERSION = (
-    "trade_agent_v3"  # v1 첫 평가(근거 맞는 답 44/60) · v2 첫 문장 답 · 다시 검색 · v3 꼭 알릴 것
-)
+VERSION = "trade_agent_v3"
 PROMPT = Path(__file__).with_name("prompts") / f"{VERSION}.md"
 MAX_TOOL_ROUNDS = 4
 MAX_CALLS = 6
@@ -45,13 +43,11 @@ MAX_CALLS_PER_ROUND = 3
 MAX_SENTENCES = 5
 FIX = '답 꼴이 틀렸어요. {"sentences": [{"text": "...", "cites": ["K123"]}]} JSON 하나로만 다시 써 주세요.'
 _JSON = re.compile(r"\{.*\}", re.DOTALL)
-# 문장의 두 글자 묶음 중 근거 글에 있는 몫. 카드 문장 1,414개로 잼(2026-11-26): 0.25면 사람이 쓴 문장의 99.2%가
-# 넘고, 엉뚱한 글과 짝지으면 0.8%만 넘어요
+# 문장의 두 글자 묶음 중 근거 글에 있는 몫. 카드 문장으로 재면 사람이 쓴 문장의 99.2%가 넘고 엉뚱한 글은 0.8%만 넘어요
 OVERLAP = 0.25
-# 고객 질문 낱말을 받아 쓴 답('고무 매트를 오래 깔아 두면 …')은 근거만으로 0.25가 안 나와요. 근거와 0.15 이상 겹치고
-# 근거 + 질문과 0.4 이상 겹치면 받아요(카드 문장으로 잼: 사람이 쓴 문장 99.3% · 엉뚱한 글 1.1% 통과, 2026-11-26)
+# 고객 질문 낱말을 받아 쓴 답은 근거만으로 0.25가 안 나와요. 근거와 0.15 이상, 근거 + 질문과 0.4 이상 겹치면 받아요
 OVERLAP_LOW, OVERLAP_Q = 0.15, 0.4
-# 앞 문장이 검사에서 빠진 뒤 남은 첫 문장 앞의 이음말은 떼요(바닥 평가 f52)
+# 앞 문장이 검사에서 빠진 뒤 남은 첫 문장 앞의 이음말은 떼요
 LEAD = re.compile(r"^(?:다만|또한|그리고|그래서|따라서|하지만|그러나|게다가|특히)\s*,?\s*")
 GUIDE = re.compile(r"확인|물어|문의")
 # 정해 둔 고지(templates 정책 글)와, 그 뜻이 에이전트 글에 이미 들었는지 보는 말. 짝이 없는 고지는 늘 뒤에 붙여요
@@ -200,7 +196,7 @@ def _merge(part: Part, other: Part) -> None:
     part.dropped += other.dropped
 
 
-def _ask_part(task: Task, free: Part, st: Any) -> Part:
+def _ask_part(free: Part, st: Any) -> Part:
     code = st.ask.trade
     part = Part(route="trade", trade=code, ask=st.ask)
     part.add(
@@ -324,7 +320,7 @@ async def run(task: Task, kb: KB, free: Part, box: Toolbox) -> Result:
                     {"role": "tool", "tool_call_id": c.get("id") or "", "content": content}
                 )
                 if end:
-                    res.part, res.why = _ask_part(task, free, st), "ask"
+                    res.part, res.why = _ask_part(free, st), "ask"
                     return res
             continue
         sents = parse(r.get("text") or "")
