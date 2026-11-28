@@ -180,6 +180,31 @@ def test_build_error_falls_back_to_rule_answer(monkeypatch):
     assert res.part is None and res.why == "error"
 
 
+def test_loop_answer_keeps_rule_suggest_chips(monkeypatch):
+    task, kb = _task(), repo_kb()
+    free = trade_agent.run(task, kb)
+    free.suggest = ["강마루 두께는요?", "장판이랑 비교하면요?"]
+    script = Script([_reply(calls=[_call("search_knowledge", {"query": "강마루"})]),
+                     lambda m: _answer_from_last_tool(m)[0]])  # fmt: skip
+    monkeypatch.setattr(llm, "chat_tools", script)
+    res = asyncio.run(floor_agent.loop(task, kb, free))
+    assert res.why == "ok" and res.part.suggest == free.suggest
+
+
+def test_ask_after_handoff_keeps_handed_answer(monkeypatch):
+    from dataclasses import replace
+
+    task, kb = _task("바닥 새로 하려는데 현관 타일도 같이 봐야 해요?"), repo_kb()
+    handed = trade_agent.run(replace(task, trades=["tile"]), kb)
+    script = Script([_reply(calls=[_call("handoff", {"trade": "tile"})]),
+                     _reply(calls=[_call("ask_customer", {"slot": "floor.kind"}, 1)])])  # fmt: skip
+    res, _ = _run(task, script, monkeypatch)
+    assert res.why == "ask" and res.part.ask.slot == "floor.kind"
+    got = [x.text for s in res.part.sections for x in s.sentences] + res.part.unknown
+    want = [x.text for s in handed.sections for x in s.sentences] + handed.unknown
+    assert want and all(w in got for w in want)  # 맡긴 공종 답이 버려지지 않아요
+
+
 def test_user_message_masks_and_tool_data_is_not_instruction(monkeypatch):
     script = Script([_reply(calls=[_call("search_knowledge", {"query": "강마루"})]), _reply("x"),
                      _reply("y")])  # fmt: skip

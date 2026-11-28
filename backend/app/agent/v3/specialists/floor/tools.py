@@ -229,7 +229,7 @@ def ask_customer(args: dict, task: Task, kb: KB, st: State) -> Out:
         return _err("이번 턴은 고객이 고른 답이라 더 묻지 않아요")
     if st.ask is not None:
         return _err("한 턴에 한 칸만 되물어요")
-    if slot.key == task.slot or slot.key in floor_slots(task) or slot_known(slot.key, task.facts):
+    if slot.key in floor_slots(task) or slot_known(slot.key, task.facts):
         return _err("이미 답한 칸이에요")
     st.ask = AskSlot(trade=CODE, slot=slot.key, question=slot.question, options=list(slot.options))
     return Out(_json({"asked": slot.key}), end_turn=True)

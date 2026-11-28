@@ -208,6 +208,8 @@ def _ask_part(free: Part, st: Any) -> Part:
     notes = notices(free)
     if notes:  # 되묻기가 먼저, 고지는 뒤에
         part.add(templates.section(notes, route="trade", trade=code), "\n".join(notes))
+    if st.handoff is not None:  # 같은 턴에 맡긴 공종 답도 같이 보여요
+        _merge(part, st.handoff)
     return part
 
 
@@ -263,6 +265,7 @@ def build(
         part.sections.append(templates.section(tail, route="trade", trade=code))
     part.calc = boxes
     part.cards = [c for c in free.cards if c.kind == "next_step"]
+    part.suggest = list(free.suggest)  # 규칙 흐름이 고른 추천 질문 칩은 그대로
     part.used_chunks = cited
     part.dropped = dropped
     if st.handoff is not None:
