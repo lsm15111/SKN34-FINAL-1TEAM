@@ -68,6 +68,7 @@ def run(task: Task, kb: KB) -> Part:
     lines: list[str] = []
     allowed: list[str] = []
     trade = task.trades[0] if task.trades else None
+    floor_check = None  # 바닥 실측 견적서 비교일 때 본답 뒤에 붙일 카드
     if ESTIMATE_Q.search(q) and f.estimates:
         lines.append(templates.ESTIMATE_GAP)
         for e in f.estimates[:3]:
@@ -113,10 +114,9 @@ def run(task: Task, kb: KB) -> Part:
         part.cards.append(
             UiCard(kind="next_step", choices=[Choice(text="실측 견적서 비교", action="quotes")])
         )
-        # 바닥 견적서는 금액 비교 대신 볼 항목(자재 · 철거 · 바탕 · 걸레받이 · 보양) 카드를 붙여요
-        check = kb.cards.by_id.get(FLOOR_QUOTE_CARD)
-        if check is not None and ("floor" in task.trades or FLOOR_Q.search(q)):
-            use_card(part, kb, check, route="quote_explanation", trade="floor", facts=f)
+        # 바닥 견적서는 금액 비교 대신 볼 항목 카드(자재값 · 시공비 · 본드 · 철거 · 단위)를 본답 뒤에 붙여요
+        if "floor" in task.trades or FLOOR_Q.search(q):
+            floor_check = kb.cards.by_id.get(FLOOR_QUOTE_CARD)
     else:
         ln = match_line(q, st.lines)
         if ln is not None:
@@ -146,4 +146,6 @@ def run(task: Task, kb: KB) -> Part:
     )
     if how == "unknown":
         part.unknown = []
+    if floor_check is not None and not any(FLOOR_QUOTE_CARD in c for c in part.used_cards):
+        use_card(part, kb, floor_check, route="quote_explanation", trade="floor", facts=f)
     return part

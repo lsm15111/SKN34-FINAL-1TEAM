@@ -1,9 +1,10 @@
 """바닥 답을 실측 · 견적 설명 · 이 집 답 모양에 잇기. LLM 호출 없음."""
 
-from test_v3_agent_turn import FACTS, KB
+from test_v3_agent_turn import FACTS, KB, turn, words
 
-from app.agent.v3 import house, quote_explain, templates
+from app.agent.v3 import agent_loop, house, quote_explain, templates
 from app.agent.v3.answer import Part, Task
+from app.agent.v3.schemas import Sentence
 from app.agent.v3.specialists.floor import agent as floor_agent
 
 
@@ -38,3 +39,37 @@ def test_house_vendor_lines_use_floor_words():
     assert "우리 집에 레벨링이 필요한지" in work[0] and "바닥 사진" in work[0]
     assert house._vendor("벽지가 들떠 있어요", None)[0].startswith("벽지 들뜸")  # 도배는 그대로
     assert house._vendor("기존 마루 철거까지 하면 기간이 얼마나 늘어요?", None, floor=True) == ()
+
+
+def test_house_state_turn_shows_floor_survey():
+    a = turn("우리 집 마루 상태가 괜찮은지 봐 주세요").answer
+    assert "실측 때 업체는 바닥 수평 · 들뜸" in words(a)
+
+
+def test_survey_notice_counts_only_when_items_are_said():
+    survey = floor_agent.with_survey(_survey_part()).sections[0].sentences[-1].text
+    said = [Sentence(text="실측 때 업체가 확인해요.")]  # 집 상태 고지만 바꿔 쓴 글
+    assert agent_loop.missing([survey], said) == [survey]
+    listed = [Sentence(text="실측 때 바닥 수평과 습기를 업체가 봐요.")]
+    assert agent_loop.missing([survey], listed) == []
+
+
+def _survey_part():
+    p = Part(route="trade", trade="floor")
+    p.add(templates.section([templates.MY_HOUSE], route="trade", trade="floor"), "")
+    return p
+
+
+def test_floor_quote_card_comes_after_answer_once():
+    for q in ("실측 견적서 비교하는데 마루 견적에 본드값이 따로 들어가요?",
+              "실측 견적서 두 곳 비교, 기존 마루 철거비는 왜 집마다 달라요?"):  # fmt: skip
+        task = Task(text=q, route="quote_explanation", trades=["floor"], policy=[], ctx=None,
+                    facts=FACTS)  # fmt: skip
+        part = quote_explain.run(task, KB)
+        assert part.sections[0].sentences[0].text == templates.QUOTE_COMPARE  # 본답이 먼저
+        assert sum("floor.price.quote-check" in c for c in part.used_cards) == 1
+
+
+def test_floor_vendor_line_josa_is_clean():
+    line = house._vendor("바닥에 단차가 있어요", None, floor=True)[0]
+    assert line.startswith("높이 차이가 왜 그런지") and "(" not in line
