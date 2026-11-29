@@ -7,7 +7,8 @@
   LLM 호출 수 · 도구 · 검사에서 빠진 문장 · 토큰 · 비용 · 시간.
 - --dry: LLM을 부르지 않아요. 정해 둔 가짜 응답(검색 한 번 → 첫 근거 글로 답)으로 흐름과 지시문 · 도구 결과
   크기만 재서 비용을 어림해요. 실제 답 품질 평가가 아니에요.
-- 바닥 판단 루프 밖의 LLM 다시 쓰기(llm.structured)는 막아요. 그 문항은 LLM 끔 답 그대로예요.
+- 뜻 검사(agent_verify, 작은 모델)는 실제로 부르고 비용에 넣어요(--dry는 모두 supported로 둬요). 그 밖의 다시
+  쓰기(llm.structured)는 막아요. 그 문항은 LLM 끔 답 그대로예요.
 - 실제 호출: LLM_LIVE=true와 키가 있어야 해요. 누적 비용이 --cap 달러를 넘으면 그 뒤 호출을 막고 멈춰요.
 
     cd backend
@@ -30,7 +31,7 @@ cov = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cov)  # backend 경로도 여기서 sys.path에 들어가요
 
 from app.agent import llm
-from app.agent.v3 import agent_loop
+from app.agent.v3 import agent_loop, agent_verify
 from app.agent.v3.answer import KB
 from app.agent.v3.schemas import TurnContext
 from app.agent.v3.turn import run_turn
@@ -38,7 +39,7 @@ from app.config import settings
 from app.knowledge import cards
 
 # evaluation/answer/run.py와 같은 공식 가격(2026-11-13), 달러/100만 토큰 (입력 · 캐시 입력 · 출력)
-PRICE = {"gpt-6.1-terra": (1.0, 0.05, 5.0)}
+PRICE = {"gpt-6.1-terra": (1.0, 0.05, 5.0), "gpt-6-luna": (0.1, 0.01, 0.5)}
 
 
 def cost(model: str, usage: dict) -> float:
@@ -57,6 +58,7 @@ class Meter:
 
     def reset(self) -> None:
         self.calls, self.chars, self.secs = 0, [], 0.0
+        self.verify, self.extra = 0, 0.0
         self.usage = {"input": 0, "cached": 0, "output": 0}
 
     async def __call__(self, system, messages, tools):
@@ -72,8 +74,14 @@ class Meter:
         self.calls += 1
         for k in self.usage:
             self.usage[k] += int((r.get("usage") or {}).get(k) or 0)
-        self.spent = self.spent_before + cost(self.model, self.usage)
+        self.spent = self.spent_before + cost(self.model, self.usage) + self.extra
         return r
+
+    def add_verify(self, chars: int, items: int) -> None:
+        """뜻 검사 비용 어림: 구조화 출력은 토큰 수를 안 돌려줘서 글자 수(한글 1자 ≈ 1토큰)로 넉넉히 센다."""
+        self.verify += 1
+        self.extra += (chars * PRICE["gpt-6-luna"][0] + items * 20 * PRICE["gpt-6-luna"][2]) / 1e6
+        self.spent = self.spent_before + cost(self.model, self.usage) + self.extra
 
     def start(self) -> None:
         self.spent_before = self.spent
@@ -156,13 +164,25 @@ def main() -> None:
 
     agent_loop.run = record
 
-    async def no_rewrite(*args, **kw):
-        raise llm.LLMError("평가에서 끔")
-
-    # 바닥 판단 루프만 잰다. 다른 담당의 다시 쓰기(structured)는 부르지 않아 셈에 없는 비용이 생기지 않게
-    llm.structured = no_rewrite
     meter = Meter(fake_chat if a.dry else llm.chat_tools, model if model in PRICE else "gpt-6.1-terra",
                   a.cap)  # fmt: skip
+    real_structured = llm.structured
+
+    async def only_verify(role, schema, messages):
+        # 바닥 판단 루프만 잰다. 다른 담당의 다시 쓰기는 부르지 않아 셈에 없는 비용이 생기지 않게
+        if schema is not agent_verify.Verdicts:
+            raise llm.LLMError("평가에서 끔")
+        if a.dry:
+            data = json.loads(messages[1][1].split("<자료>", 1)[1].rsplit("</자료>", 1)[0])
+            return schema(items=[{"i": x["i"], "v": "supported"} for x in data["문장"]])
+        if meter.spent >= a.cap:
+            meter.stopped = True
+            raise llm.LLMError("비용 상한")
+        out = await real_structured(role, schema, messages)
+        meter.add_verify(sum(len(m) for _, m in messages), len(out.items))
+        return out
+
+    llm.structured = only_verify
     rows = []
     for q in qs:
         rule = cov.compile_rule(q["evidence"])
@@ -181,7 +201,8 @@ def main() -> None:
             "loop": None if res is None else {"why": res.why, "calls": res.calls, "rounds": res.rounds,
                                              "tools": res.tools, "dropped": res.dropped, "removed": res.removed},
             "calls": meter.calls, "usage": dict(meter.usage), "chars": meter.chars,
-            "cost": round(cost(meter.model, meter.usage), 5), "secs": round(time.perf_counter() - t0, 2),
+            "verify": meter.verify,
+            "cost": round(cost(meter.model, meter.usage) + meter.extra, 5), "secs": round(time.perf_counter() - t0, 2),
         })  # fmt: skip
         if meter.stopped:
             break
