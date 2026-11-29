@@ -73,3 +73,23 @@ def test_floor_quote_card_comes_after_answer_once():
 def test_floor_vendor_line_josa_is_clean():
     line = house._vendor("바닥에 단차가 있어요", None, floor=True)[0]
     assert line.startswith("높이 차이가 왜 그런지") and "(" not in line
+
+
+def test_floor_vendor_lines_do_not_use_wallpaper_words_or_preventive_questions():
+    line = house._vendor("책상 의자 부분 장판바닥이 울어요", None, floor=True)[0]
+    assert line.startswith("바닥재가 운 곳") and "벽지" not in line
+    # 아직 생기지 않은 일을 묻는 질문에는 원인 확인 부탁을 붙이지 않아요
+    assert house._vendor("강마루에 러그 깔면 썩어요?", None, floor=True) == ()
+    assert house._vendor("강화마루 오래 되면 냄새나나요?", None, floor=True) == ()
+    # 이미 생긴 일이면 붙여요
+    assert house._vendor("러그를 깔았더니 바닥이 썩었어요", None, floor=True)
+    for q in (
+        "보일러를 틀면 마루가 들떠요",
+        "난방하면 마루가 벌어져요",
+        "장판 밑 곰팡이가 심해요",
+        "마루가 벌어지는데 어떻게 하면 돼요?",
+        "장판이 울어요 이대로 둬도 돼요?",
+        "환기해도 곰팡이가 계속 생겨요",
+        "매트를 오래 깔아서 곰팡이가 피었는데 냄새나나요?",
+    ):
+        assert house._vendor(q, None, floor=True), q
