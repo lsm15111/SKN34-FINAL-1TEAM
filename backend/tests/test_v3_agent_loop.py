@@ -371,3 +371,45 @@ def test_leading_connector_removed_when_first_sentence_dropped():
     kept, dropped, removed = agent_loop.ground(sec, kb, None, "장판 관리")
     assert kept.sentences[0].text == text[:40] and removed == [sec.sentences[0].text]
     assert dropped == ["근거와 안 맞는 문장"]
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "원목 마루에 휘발유를 흘려 미끄러워요",
+        "바닥에 흘린 휘발유 어떻게 닦아요?",
+        "마루에 시너를 쏟아서 들떴는데 하자인가요?",
+        "벽지에 시너를 쏟았어요",
+        "집에서 가스 냄새가 나요",
+        "도배 먼저 하고 마루에 시너를 흘렸는데 순서가 어떻게 돼요?",
+        "거실에 휘발유를 쏟았어요",
+    ],
+)
+def test_safety_text_is_first_on_every_route(q):
+    from app.agent.v3 import safety
+
+    ans = asyncio.run(turn.run_turn(q, _ctx("free"), kb=repo_kb())).answer
+    assert ans.plain().startswith(safety.TEXT) and ans.plain().count(safety.TEXT) == 1
+
+
+def test_safety_text_keeps_other_notices_and_ask():
+    from app.agent.v3 import safety
+
+    q = "마루에 휘발유를 쏟아서 들떴는데 하자인가요?"
+    ans = asyncio.run(turn.run_turn(q, _ctx("free"), kb=repo_kb())).answer
+    assert safety.TEXT in ans.plain() and "하자인지는 믿집이 판정하지 않아요" in ans.plain()
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "시너로 닦아도 돼요?",
+        "가스레인지 앞 마루가 긁혔어요",
+        "가스보일러 물이 새요",
+        "강마루 어때요?",
+    ],
+)
+def test_safety_text_is_not_added_to_ordinary_questions(q):
+    from app.agent.v3 import safety
+
+    assert not safety.DANGER.search(q)
