@@ -45,14 +45,30 @@ SCOPE = (
         "석면은 지은 해에 따라 철거 전 조사 의무가 있을 수 있어요. 관리사무소나 구청에 먼저 확인해요.",
     ),
     (
-        re.compile(r"폴리싱|에폭시\s*(?:바닥|코팅|라이닝)"),
-        "폴리싱 · 에폭시 바닥은 믿집 바닥 상담 범위 밖이에요. 실측 때 업체에 확인해요.",
+        # 폴리싱 타일은 흔한 거실 바닥재라 설명해요. 콘크리트 면을 가는 공사만 범위 밖이에요
+        re.compile(
+            r"(?:콘크리트|시멘트)\s*폴리싱|폴리싱\s*(?:공사|코팅)|에폭시\s*(?:바닥|코팅|라이닝)"
+        ),
+        "콘크리트 폴리싱 · 에폭시 바닥은 믿집 바닥 상담 범위 밖이에요. 실측 때 업체에 확인해요.",
     ),
 )
 
 
-def scope(text: str) -> str | None:
-    return next((fixed for pat, fixed in SCOPE if pat.search(text or "")), None)
+# 설비 업체 · 등록 기준으로 이미 넘긴 답 문장은 범위 밖 설명이 아니라 바른 안내예요
+HANDED = re.compile(
+    r"(?:설비\s*업체|관리사무소|구청)[^.]{0,20}(?:물어|문의|확인|요청|맡기|맡겨|상담|알리|알려)"
+    r"|업체[^.]{0,80}(?:확인해\s*달라|점검해\s*달라)"
+    r"|(?:등록|면허)[^.]{0,20}(?:업체(?:여야|가\s*해야)|필요해|있어야|해야)"
+)
+LOOSE = re.compile(r"(?<!관)없이|직접|괜찮|돼요|상관없(?!이)|문제없")
+
+
+def scope(text: str, said: bool = False) -> str | None:
+    """범위 밖 말이면 정해 둔 글. said는 답 문장을 볼 때(질문이 아닐 때)만 True."""
+    t = text or ""
+    if said and HANDED.search(t) and not LOOSE.search(t):
+        return None
+    return next((fixed for pat, fixed in SCOPE if pat.search(t)), None)
 
 
 def _slots() -> dict[str, Any]:
@@ -122,6 +138,7 @@ class State:
     """한 턴 동안 도구가 남기는 것. 판단 루프가 검사 · 답 조립에 써요."""
 
     hits: dict[str, Any] = field(default_factory=dict)  # 보인 근거 번호 → 검색 결과
+    cards: dict[str, Any] = field(default_factory=dict)  # 보인 답 카드 번호 → 카드
     calc_refs: list[str] = field(default_factory=list)  # 계산 상자로 옮길 값 번호
     ask: AskSlot | None = None
     handoff: Part | None = None
