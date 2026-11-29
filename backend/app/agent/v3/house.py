@@ -59,7 +59,16 @@ FLOOR_PROBLEM_NAME = {
     "찍": "찍힌 곳",
     "긁": "긁힌 곳",
     "변색": "색이 변한 곳",
+    "울어": "바닥재가 운 곳",
+    "운": "바닥재가 운 곳",
 }
+# 아직 생기지 않은 일을 묻는 바닥 질문('러그 깔면 썩어요?' · '오래 되면 냄새나나요?')에는 원인 확인 부탁이 딴말이에요
+FLOOR_ASK = re.compile(
+    r"(?:깔면|깔아도|덮으면|덮어도|붙이면|붙여도|오래\s*(?:되|쓰|두|깔)[가-힣]*)"
+    r".{0,16}(?:썩|곰팡|냄새|들뜨|들떠|변색|벌어|울)[가-힣]{0,6}(?:나요|어요|아요|까요|음|함|피나요|나나요)\s*\?*$"
+    r"|(?:심함|심한가요)\s*\?*$"
+)
+FLOOR_HAPPENED = re.compile(r"[았었였했됐졌났떴겼렸혔폈]|있어요|있는데|는데")
 STATE_NOTE = {
     "included": "합계에 들어가요",
     "bundled": "다른 줄에 묶여 있어요",
@@ -128,6 +137,8 @@ def _vendor(q: str, ln: StandardLineFact | None, floor: bool = False) -> tuple[s
     bad = (FLOOR_PROBLEM if floor else PROBLEM).search(q)
     names = FLOOR_PROBLEM_NAME if floor else PROBLEM_NAME
     photo = "바닥 사진" if floor else "벽 사진"
+    if floor and bad and FLOOR_ASK.search(q) and not FLOOR_HAPPENED.search(q):
+        return ()
     if bad and not PERIOD.search(
         q
     ):  # '보수 기간은 언제까지?'처럼 기간을 물으면 원인 확인 부탁이 아니에요

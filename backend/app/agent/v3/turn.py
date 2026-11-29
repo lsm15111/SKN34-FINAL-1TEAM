@@ -9,7 +9,16 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
-from app.agent.v3 import agent_loop, check, house, llm_mode, orchestrator, policy, templates
+from app.agent.v3 import (
+    agent_loop,
+    check,
+    house,
+    llm_mode,
+    orchestrator,
+    policy,
+    safety,
+    templates,
+)
 from app.agent.v3 import gate as gate_mod
 from app.agent.v3.answer import KB, T_HIGH, Part, Task, next_card
 from app.agent.v3.schemas import (
@@ -180,6 +189,7 @@ async def run_turn(
         ),
     )  # fmt: skip
     ans = check.final(ans, prompt=leak or None)
+    ans = safety.first(ans, task.search_text)  # 불 · 가스 질문은 안전 글이 맨 앞
     ans = house.shape(ans, task, part.trade)  # 결론 한 줄 · 이 집 견적서 카드 · 업체에 요청할 말
     new_wait = None
     if ans.ask is not None:

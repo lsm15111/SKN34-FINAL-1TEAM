@@ -57,8 +57,8 @@ def test_unknown_tool_and_extra_fields_are_refused():
 def test_search_knowledge_returns_data_with_refs_and_masks():
     out, body, st = _call("search_knowledge", {"query": "강마루 강화마루 차이 010-1234-5678"})
     assert out.ok and body["note"] == tools.DATA_NOTE
-    assert 0 < len(body["data"]) <= 8
-    assert set(st.hits) == {d["ref"] for d in body["data"]}
+    assert 0 < len(body["data"]) <= 8 + 2  # 조각 8 + 답 카드 2
+    assert set(st.hits) | set(st.cards) == {d["ref"] for d in body["data"]}
     assert all(len(d["text"]) <= tools.HIT_TEXT for d in body["data"])
     assert "010-1234-5678" not in out.content
     out, body, _ = _call("search_knowledge", {"query": "  "})
@@ -177,9 +177,32 @@ def test_scope_catches_work_words_not_floor_explanations():
     assert tools.scope("보일러 교체도 바닥 업체가 해요?") == tools.SCOPE[0][1]
     assert tools.scope("오래된 아파트 석면 바닥재") == tools.SCOPE[1][1]
     assert tools.scope("거실은 에폭시 바닥으로 할래요") == tools.SCOPE[2][1]
+    assert tools.scope("콘크리트 폴리싱으로 할래요") == tools.SCOPE[2][1]
+    # 폴리싱 타일은 흔한 거실 바닥재라 설명해요
+    assert tools.scope("폴리싱 타일은 광을 낸 자기질 타일이에요.") is None
+    # 설비 업체 · 등록 기준으로 이미 넘긴 답 문장은 바른 안내예요(질문 · 느슨한 말은 그대로 걸려요)
+    assert tools.scope("난방 배관 공사는 설비 업체에 물어보세요.", True) is None
+    assert tools.scope("온돌 공사는 금액과 상관없이 등록 업체가 해야 해요.", True) is None
+    ask = "실측 때 업체에 바닥 수평과 습기, 난방 배관 위치를 확인해 달라고 요청해 보세요."
+    assert tools.scope(ask, True) is None
+    assert tools.scope("온돌 공사는 면허 없이 해도 괜찮아요.", True) == tools.SCOPE[0][1]
+    assert tools.scope("석면 조사 없이 떼어 내도 괜찮아요.", True) == tools.SCOPE[1][1]
+    loose = "난방 배관은 직접 옮기고 관리사무소에 알리면 돼요."
+    assert tools.scope(loose, True) == tools.SCOPE[0][1]
+    assert tools.scope("석면 조사 꼭 해야 하나요") == tools.SCOPE[1][1]
     # 바닥 설명에 나오는 말은 그대로
     assert tools.scope("강마루는 바닥 난방 열이 잘 전해져요.") is None
     assert tools.scope("시공 뒤 보일러를 약하게 켜서 말려요.") is None
     assert tools.scope("수용성 에폭시 접착제를 써요.") is None
     assert tools.scope("온돌마루는 합판 위에 무늬목을 붙여요.") is None
     assert not any(ch.isdigit() for _, fixed in tools.SCOPE for ch in fixed)
+
+
+def test_search_shows_matching_answer_card_first():
+    _, data, st = _call("search_knowledge", {"query": "장판이 강마루보다 싼가요?"})
+    first = data["data"][0]
+    assert first["ref"].startswith("card:floor.") and first["ref"] in st.cards
+    assert first["ref"] not in st.hits and "저렴" in first["text"]
+    # 바닥 · 공통 카드만, 많아야 2장
+    assert len(st.cards) <= 2
+    assert {c.trade for c in st.cards.values()} <= {"floor", "common"}
