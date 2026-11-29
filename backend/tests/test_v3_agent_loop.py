@@ -526,6 +526,24 @@ def test_rewrite_failure_keeps_first_answer(monkeypatch):
     assert res.why == "ok" and res.part is not None and bad[0] not in _texts(res)
 
 
+def test_card_cite_is_kept_with_its_sources(monkeypatch):
+    _judge(monkeypatch, {})
+
+    def answer(m):
+        body = json.loads(next(x for x in reversed(m) if x["role"] == "tool")["content"])
+        d = next(x for x in body["data"] if x["ref"].startswith("card:"))
+        s = {"text": "장판은 마루보다 저렴한 편이에요.", "cites": [d["ref"]]}
+        return _reply(json.dumps({"sentences": [s]}, ensure_ascii=False))
+
+    script = Script(
+        [_reply(calls=[_call("search_knowledge", {"query": "장판이 강마루보다 싼가요?"})]), answer]
+    )
+    res, _ = _run(_task("장판이 강마루보다 싼가요?"), script, monkeypatch)
+    assert res.part.used_cards and res.part.used_cards[0].startswith("card:floor.")
+    refs = [x["ref"] for x in res.part.sections[0].sources]
+    assert refs and len(refs) == len(set(refs))
+
+
 def test_same_sentence_is_shown_once(monkeypatch):
     one = ("장판은 중성세제로 부드럽게 닦고, 마루는 물걸레를 꼭 짜서 써요.", False)
     two = ("장판은 중성세제로 부드럽게 닦고 마루는 물걸레를 꼭 짜서 써요.", False)
@@ -548,6 +566,21 @@ def test_shorter_rewrite_does_not_replace_first_answer(monkeypatch):
     script.steps.append(poor)
     res, _ = _run(_task(), script, monkeypatch)
     assert any(x.cites for x in res.part.sections[0].sentences)  # 근거 달린 앞 답을 써요
+
+
+def test_judge_sees_shown_evidence_and_other_tool_results(monkeypatch):
+    seen = {}
+
+    async def spy(question, sentences, evidence, notes, other=None):
+        seen.update(evidence=evidence, other=other)
+        return dict.fromkeys(sentences, "supported")
+
+    monkeypatch.setattr(agent_loop.agent_verify, "judge", spy)
+    steps = [_call("floor_estimate", {}), _call("search_knowledge", {"query": "강마루"}, 1)]
+    script = Script([_reply(calls=steps), _with_sentences([])])
+    _run(_task(), script, monkeypatch)
+    assert any(k.startswith("card:") for k in seen["evidence"]) and len(seen["evidence"]) > 2
+    assert all(seen["evidence"].values()) and len(seen["other"]) == 1
 
 
 def test_emergency_number_only_as_a_call(monkeypatch):

@@ -57,8 +57,8 @@ def test_unknown_tool_and_extra_fields_are_refused():
 def test_search_knowledge_returns_data_with_refs_and_masks():
     out, body, st = _call("search_knowledge", {"query": "강마루 강화마루 차이 010-1234-5678"})
     assert out.ok and body["note"] == tools.DATA_NOTE
-    assert 0 < len(body["data"]) <= 8
-    assert set(st.hits) == {d["ref"] for d in body["data"]}
+    assert 0 < len(body["data"]) <= 8 + 2  # 조각 8 + 답 카드 2
+    assert set(st.hits) | set(st.cards) == {d["ref"] for d in body["data"]}
     assert all(len(d["text"]) <= tools.HIT_TEXT for d in body["data"])
     assert "010-1234-5678" not in out.content
     out, body, _ = _call("search_knowledge", {"query": "  "})
@@ -196,3 +196,13 @@ def test_scope_catches_work_words_not_floor_explanations():
     assert tools.scope("수용성 에폭시 접착제를 써요.") is None
     assert tools.scope("온돌마루는 합판 위에 무늬목을 붙여요.") is None
     assert not any(ch.isdigit() for _, fixed in tools.SCOPE for ch in fixed)
+
+
+def test_search_shows_matching_answer_card_first():
+    _, data, st = _call("search_knowledge", {"query": "장판이 강마루보다 싼가요?"})
+    first = data["data"][0]
+    assert first["ref"].startswith("card:floor.") and first["ref"] in st.cards
+    assert first["ref"] not in st.hits and "저렴" in first["text"]
+    # 바닥 · 공통 카드만, 많아야 2장
+    assert len(st.cards) <= 2
+    assert {c.trade for c in st.cards.values()} <= {"floor", "common"}
