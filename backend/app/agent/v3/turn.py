@@ -10,11 +10,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
 from app.agent import llm
-from app.agent.schemas import FAILED_TEXT
+from app.agent.schemas import FAILED_TEXT, Turn
 from app.agent.v3 import (
     agent_loop,
     agent_verify,
     check,
+    context,
     house,
     llm_mode,
     orchestrator,
@@ -234,17 +235,26 @@ async def run_turn(
     waiting: dict | None = None,
     button: Button | None = None,
     load_vectors: VectorLookup | None = None,
+    history: list[Turn] | None = None,
 ) -> TurnResult:
     masked = check.mask(text or "").strip()[:TEXT_MAX]
     ignored = ignore_words(facts)
     has_project = facts is not None
     w_route = waiting.get("route") if waiting else None
-    g = gate_mod.gate(
-        masked, view=ctx.view, waiting=w_route, button=button, has_project=has_project,
-        ignore=ignored,
-    )  # fmt: skip
+    read = None  # 문맥 해석(설정 AGENT_CONTEXT). 못 하면 관문이 고객 말만 보고 정해요
+    if settings.agent_context and ctx.mode == "llm" and button is None and masked:
+        read = await context.read(
+            masked, history or [], waiting=waiting, view=ctx.view, has_project=has_project
+        )
+    if read is not None:
+        masked, g = read.text, read.gate
+    else:
+        g = gate_mod.gate(
+            masked, view=ctx.view, waiting=w_route, button=button, has_project=has_project,
+            ignore=ignored,
+        )  # fmt: skip
     ask_prompt = "어떤 공사나 자재에 관한 질문인지 조금 더 알려 주세요."
-    if ctx.mode == "llm" and button is None and settings.jev_enabled:
+    if ctx.mode == "llm" and button is None and settings.jev_enabled and read is None:
         if g.source == "waiting" and waiting and waiting.get("slot"):
             spec = BY_CODE.get(waiting.get("trade"))
             slot = next((s for s in spec.slots if s.key == waiting["slot"]), None) if spec else None

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 질문·인증 | 로그인 고객이 `POST /ai/turns`로 질문. 세션 소유 대화·공사만 사용하고, 새 대화는 첫 성공 턴에 저장. 다른 공사에 묶인 대화로 이어 물으면 404, 같은 대화(새 대화면 같은 `client_key`)의 답을 만드는 중이면 409 `in_progress`, 같은 대화 `rev` 충돌은 409, `client_key` 재전송은 짧은 캐시로 같은 답 사용 | [chat/router.py](../backend/app/chat/router.py) · [chat/service.py](../backend/app/chat/service.py) |
 | 입구 관문 | 버튼·대기 역할, 정책, 12공종 낱말, 학습 분류기, 규칙, 화면 문맥으로 역할·범위를 정함. **v3는 Jev 호출 없음**. 단일 담당은 바로 답하고 복합 요청은 코드 오케스트레이터가 조각을 합침 | [agent/v3/gate.py](../backend/app/agent/v3/gate.py) · [orchestrator.py](../backend/app/agent/v3/orchestrator.py) |
+| 문맥 해석(선택) | `AGENT_CONTEXT=true`이고 LLM 모드일 때만. 이 대화의 지난 줄을 보고 이어진 말을 풀어 쓰고 담당을 고름(작은 모델 한 번, 5초). 버튼·실패·사람 말이면 위 입구 관문이 정함. 기본은 꺼짐 | [agent/v3/context.py](../backend/app/agent/v3/context.py) |
 | 기본 답 | `LLM_LIVE=false`가 기본. 무료 카드·키워드 BM25 검색(활성 지식이 있을 때)·정해진 안내·계산 결과를 사용하며, 모르는 것은 모른다고 답함. 도배·목공 계산과 다른 공종의 지식 안내를 구분 | [agent/v3/answer.py](../backend/app/agent/v3/answer.py) · [knowledge/search3.py](../backend/app/knowledge/search3.py) |
 | 선택 LLM | `LLM_LIVE=true`와 `OPENAI_API_KEY`가 모두 있을 때에만 가이드·공종·복합 답의 일부 카드·조각 문장을 재작성. 높은 점수 카드·정해진 글·계산 묶음은 건너뛰고, 실패·출력 검사 탈락 시 무료 답을 유지 | [chat/service.py](../backend/app/chat/service.py) · [agent/v3/turn.py](../backend/app/agent/v3/turn.py) |
 | 저장·SSE | **정상 답은** 서버가 계산·검사하고 대화를 **commit한 뒤**, `token`(완성된 문장) → `card`(화면 카드) → `done`(전체 답) SSE를 보낸다. **실시간 모델 토큰 생성 스트리밍은 아니다.** 고객·업체 `/threads` 채팅과도 별도 | [chat/router.py](../backend/app/chat/router.py) · [thread/router.py](../backend/app/thread/router.py) |

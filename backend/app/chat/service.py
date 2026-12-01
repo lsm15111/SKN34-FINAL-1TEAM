@@ -51,12 +51,12 @@ async def get_for(s: AsyncSession, user_id: uuid.UUID, chat_id: uuid.UUID) -> Ch
     return chat
 
 
-async def recent(s: AsyncSession, chat: Chat) -> list[Turn]:
-    """에이전트에 넘길 지난 메시지. 오래된 것부터 HISTORY_LIMIT줄 (ChatState.history).
+async def recent(s: AsyncSession, chat: Chat, limit: int = HISTORY_LIMIT) -> list[Turn]:
+    """에이전트에 넘길 지난 메시지. 오래된 것부터 limit줄 (ChatState.history).
 
     chat은 get_for()가 돌려준 것만 넘긴다. 주인 확인을 건너뛰고 id로 남의 대화를 읽지 못하게.
     """
-    rows = await repository.recent_messages(s, chat.id, HISTORY_LIMIT)
+    rows = await repository.recent_messages(s, chat.id, limit)
     return [Turn(role=m.role, text=m.text) for m in rows]
 
 
@@ -188,11 +188,13 @@ async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
 
 async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
     from app.agent import llm
+    from app.agent.v3 import context
     from app.agent.v3.answer import KB
     from app.agent.v3.schemas import TurnContext
     from app.agent.v3.trades import BY_CODE
     from app.agent.v3.turn import run_turn
     from app.chat import tools
+    from app.config import settings
     from app.db import SessionLocal
     from app.knowledge import cards
     from app.knowledge import service as knowledge
@@ -205,6 +207,7 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
     ai_mode = mode()
     vector_versions: list[uuid.UUID] = []
     facts = None
+    history: list[Turn] = []
     async with SessionLocal() as s:  # 짧게 열고 닫는다. 답을 만드는 동안 세션을 쥐지 않는다
         if body.chat_id is not None:
             chat = await get_for(s, user.id, body.chat_id)
@@ -212,6 +215,8 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
             # 다른 공사에 묶인 대화에는 이어 묻지 않는다(두 공사 이야기가 한 대화에 섞이지 않게)
             if body.context.project_id and chat.project_id not in (None, body.context.project_id):
                 raise AppError(404, "not_found", NOT_FOUND)
+            if settings.agent_context and ai_mode == "llm":
+                history = await recent(s, chat, context.HISTORY)
         if body.context.project_id is not None:
             facts = await tools.project_facts(
                 s, user, body.context.project_id, today, body.context.ids
@@ -247,7 +252,7 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
 
     res = await run_turn(
         body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
-        load_vectors=load_vectors if vector_versions and ix.items else None,
+        load_vectors=load_vectors if vector_versions and ix.items else None, history=history,
     )  # fmt: skip
     ans = res.answer
     chat_id, new_rev = body.chat_id, None

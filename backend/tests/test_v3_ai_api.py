@@ -345,6 +345,36 @@ def test_someone_elses_project_is_404_and_writes_no_chat(api):
     assert api.get(f"/ai/threads?project_id={pid}").status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("on", "mode", "want"), [(True, "llm", 4), (False, "llm", 0), (True, "free", 0)]
+)
+def test_past_of_this_chat_only_goes_to_the_reading(api, monkeypatch, on, mode, want):
+    """문맥 해석을 켰을 때만, 이 대화의 지난 줄(가린 글)만 오래된 것부터 넘어간다."""
+    from app.agent.v3 import turn as turn_mod
+    from app.chat import service
+    from app.config import settings
+
+    use(api, signup(api))
+    done(ask(api, text="초배가 뭐예요?"))  # 다른 대화
+    cid = done(ask(api, text="제 번호 010-1234-5678이에요. " + Q))["chat_id"]
+    done(ask(api, text="도배 곰팡이는 왜 생겨요?", chat_id=cid))
+    real, seen = turn_mod.run_turn, []
+
+    async def spy(text, ctx, *, history=None, **k):
+        seen.append(history)
+        return await real(text, ctx.model_copy(update={"mode": "free"}), **k)
+
+    monkeypatch.setattr(turn_mod, "run_turn", spy)
+    monkeypatch.setattr(service, "mode", lambda: mode)
+    monkeypatch.setattr(settings, "agent_context", on)
+    done(ask(api, text="그건 왜요?", chat_id=cid))
+    assert len(seen[0]) == want
+    if want:
+        assert [t.role for t in seen[0]] == ["user", "assistant"] * 2
+        assert "010-1234-5678" not in seen[0][0].text and Q in seen[0][0].text
+        assert seen[0][2].text == "도배 곰팡이는 왜 생겨요?"
+
+
 def test_opted_in_trade_reads_only_active_vectors(api, monkeypatch):
     from helpers import knowledge_chunk, knowledge_version
 

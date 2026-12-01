@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     openai_light_model: str = "gpt-6-luna"
     openai_light_effort: str = "none"
     openai_light_roles: str = "trade"  # 작은 모델을 쓸 역할 (쉼표로)
+    # true면 LLM 모드에서 지난 대화를 보고 이어진 말을 풀어 쓰고 담당을 고른다(턴마다 작은 모델 한 번)
+    agent_context: bool = False
     # 입구 관문. 학습 모델 신뢰도가 이보다 낮으면 Jev에 한 번 묻는다 (#70에서 0.7로 정함)
     intent_confidence_threshold: float = 0.7
     # Jev는 입구 분류에만 쓴다. 키는 repr·오류에 표시하지 않는다
