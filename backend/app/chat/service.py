@@ -7,6 +7,8 @@
 import hashlib
 import json
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 
 from redis.exceptions import RedisError
@@ -28,7 +30,7 @@ from app.chat.schemas import (
     AiTurnOut,
     section_out,
 )
-from app.shared.errors import AppError
+from app.shared.errors import AppError, app_error
 
 NOT_FOUND = "대화를 찾을 수 없어요."
 CONFLICT = "다른 질문이 먼저 저장됐어요. 다시 물어봐 주세요."
@@ -88,6 +90,8 @@ FAQ_PER_MIN = 60  # 로그인 전 자주 묻는 질문: IP 해시별 분당
 TOO_MANY = "AI에게 너무 많이 물었어요. 잠시 뒤에 다시 해 주세요."
 WAIT_TTL = 1800  # 되물은 칸은 30분 뒤 비운다(agents.md 5절)
 REPLAY_TTL = 600  # 같은 client_key는 10분 동안 처음 답을 그대로 돌려준다
+TURN_LOCK = 90  # 초. 한 턴 상한(45초)의 두 배: 서버가 멈춰도 그 뒤에는 풀린다
+ANSWERING = "답을 만들고 있어요. 답이 나온 뒤에 다시 물어봐 주세요."
 THREAD_MESSAGES = 30
 # 대화 표 CHECK(0022)에 맞춘 라벨 · 출처. v3 가이드 · 복합은 v2처럼 orchestrator로 남긴다
 LABEL = {
@@ -134,6 +138,29 @@ async def _set_json(key: str, value: dict | None, ttl: int) -> None:
         return  # 지워져도 되는 값(되묻기 칸 · 같은 요청 되돌림)이라 Redis가 멈춰도 답은 낸다
 
 
+@asynccontextmanager
+async def _one_turn(user_id: uuid.UUID, body: AiTurnIn) -> AsyncIterator[None]:
+    """한 대화(새 대화면 같은 client_key)의 답은 한 번에 하나만 만든다. 이미 만들고 있으면 409.
+
+    저장은 그대로 번호표(rev)가 지킨다. Redis가 멈추면 자리를 잡지 않고 답을 낸다.
+    """
+    from app.queue import redis
+
+    key = _key("turn", str(user_id), str(body.chat_id or body.client_key))
+    lock = redis.lock(key, timeout=TURN_LOCK, blocking=False)
+    try:
+        if not await lock.acquire():
+            raise app_error("in_progress", ANSWERING)
+    except RedisError:
+        lock = None
+    try:
+        yield
+    finally:
+        if lock is not None:
+            with suppress(RedisError):
+                await lock.release()
+
+
 def _public(ans) -> AiAnswer:
     return AiAnswer(
         lead=ans.lead,
@@ -149,21 +176,27 @@ def _public(ans) -> AiAnswer:
 
 
 async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
-    """POST /ai/turns. 남의 대화 · 남의 프로젝트는 404, 같은 대화 동시 저장은 409."""
+    """POST /ai/turns. 남의 대화 · 남의 프로젝트 · 다른 공사의 대화는 404, 답을 만드는 중이면 409."""
+    from app.config import settings
+    from app.shared import ratelimit
+
+    if settings.app_env != "local":
+        await ratelimit.hit(ratelimit.key("ai-turn", str(user.id)), AI_PER_HOUR, 3600, TOO_MANY)
+    async with _one_turn(user.id, body):
+        return await _answer(user, body, today)
+
+
+async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
     from app.agent import llm
     from app.agent.v3.answer import KB
     from app.agent.v3.schemas import TurnContext
     from app.agent.v3.trades import BY_CODE
     from app.agent.v3.turn import run_turn
     from app.chat import tools
-    from app.config import settings
     from app.db import SessionLocal
     from app.knowledge import cards
     from app.knowledge import service as knowledge
-    from app.shared import ratelimit
 
-    if settings.app_env != "local":
-        await ratelimit.hit(ratelimit.key("ai-turn", str(user.id)), AI_PER_HOUR, 3600, TOO_MANY)
     replay_key = _key("ck", str(user.id), body.client_key)
     old = await _get_json(replay_key)
     if old is not None:
@@ -176,6 +209,9 @@ async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
         if body.chat_id is not None:
             chat = await get_for(s, user.id, body.chat_id)
             rev, waiting_label = chat.rev, chat.waiting
+            # 다른 공사에 묶인 대화에는 이어 묻지 않는다(두 공사 이야기가 한 대화에 섞이지 않게)
+            if body.context.project_id and chat.project_id not in (None, body.context.project_id):
+                raise AppError(404, "not_found", NOT_FOUND)
         if body.context.project_id is not None:
             facts = await tools.project_facts(
                 s, user, body.context.project_id, today, body.context.ids

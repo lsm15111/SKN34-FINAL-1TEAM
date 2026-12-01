@@ -2,14 +2,17 @@
 로그인 전 자주 묻는 질문 · 입력 한도. LLM_LIVE=false(무료 모드), 유료 호출 0회.
 """
 
+import asyncio
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import asyncpg
 import pytest
 from conftest import TEST_DSN, query
 from helpers import make_admin, signup, upload, use
+from redis.exceptions import RedisError
 from v3_kb import repo_index
 
 from tests.test_project import body as project_body
@@ -160,6 +163,90 @@ def test_stale_rev_is_409_and_saves_nothing(api, monkeypatch):
     assert query("select count(*) as n from chat_messages")[0]["n"] == 2
 
 
+def _slow_turn(monkeypatch) -> list[str]:
+    """답을 천천히 만들고, 실제로 만들기 시작한 질문을 적어 둔다(LLM 호출을 세는 자리)."""
+    from app.agent.v3 import turn as turn_mod
+
+    real, made = turn_mod.run_turn, []
+
+    async def slow(text, *a, **k):
+        made.append(text)
+        await asyncio.sleep(0.5)
+        return await real(text, *a, **k)
+
+    monkeypatch.setattr(turn_mod, "run_turn", slow)
+    return made
+
+
+def _at_once(*calls):
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return [x.result() for x in [pool.submit(c) for c in calls]]
+
+
+def test_same_request_twice_at_once_makes_one_answer(api, monkeypatch):
+    use(api, signup(api))
+    made = _slow_turn(monkeypatch)
+    got = _at_once(*[lambda: ask(api, key="same-key-123")] * 2)
+    assert sorted(r.status_code for r in got) == [200, 409] and len(made) == 1
+    late = next(r for r in got if r.status_code == 409)
+    assert late.json()["error"]["code"] == "in_progress"
+    assert query("select count(*) as n from chats")[0]["n"] == 1
+    # 답이 나온 뒤 같은 키로 다시 보내면 처음 답을 그대로 받아요
+    first = done(next(r for r in got if r.status_code == 200))
+    assert done(ask(api, key="same-key-123")) == first and len(made) == 1
+
+
+def test_one_chat_answers_one_question_at_a_time(api, monkeypatch):
+    use(api, signup(api))
+    cid = done(ask(api))["chat_id"]
+    made = _slow_turn(monkeypatch)
+    got = _at_once(
+        lambda: ask(api, text="도배 곰팡이는 왜 생겨요?", chat_id=cid),
+        lambda: ask(api, text="초배가 뭐예요?", chat_id=cid),
+    )
+    assert sorted(r.status_code for r in got) == [200, 409] and len(made) == 1
+    assert query("select count(*) as n from chat_messages")[0]["n"] == 4
+    assert done(ask(api, text="초배가 뭐예요?", chat_id=cid))["rev"] == 4  # 답이 나오면 풀려요
+
+
+def test_other_chats_are_answered_at_the_same_time(api, monkeypatch):
+    use(api, signup(api))
+    made = _slow_turn(monkeypatch)
+    got = _at_once(lambda: ask(api), lambda: ask(api, text="초배가 뭐예요?"))
+    assert [r.status_code for r in got] == [200, 200] and len(made) == 2
+
+
+def test_chat_can_be_asked_again_after_an_error(api, monkeypatch):
+    use(api, signup(api))
+    cid = done(ask(api))["chat_id"]
+    from app.agent.v3 import turn as turn_mod
+
+    with monkeypatch.context() as m:
+
+        async def broken(*a, **k):
+            raise RuntimeError("시험용 오류")
+
+        m.setattr(turn_mod, "run_turn", broken)
+        assert ask(api, chat_id=cid).status_code == 500
+    assert ask(api, chat_id=cid).status_code == 200
+
+
+def test_answers_without_redis(api, monkeypatch):
+    use(api, signup(api))
+
+    class Down:
+        def lock(self, *a, **k):
+            return self
+
+        async def down(self, *a, **k):
+            raise RedisError
+
+        acquire = release = get = set = delete = down
+
+    monkeypatch.setattr("app.queue.redis", Down())
+    assert done(ask(api))["rev"] == 2
+
+
 @pytest.mark.parametrize("text", ["", "가" * 1001])
 def test_text_length_is_limited(api, text):
     use(api, signup(api))
@@ -217,6 +304,35 @@ def test_project_screen_chat_is_tied_to_that_project(api):
         )
     )
     assert len(api.get(f"/ai/threads?project_id={pid}").json()) == 2
+
+
+def test_chat_of_one_project_is_not_continued_in_another(api, monkeypatch):
+    use(api, signup(api, "two@mitjip.test"))
+    a, b = _project(api), _project(api)
+    cid = done(ask(api, context={"screen": "standard", "project_id": a}))["chat_id"]
+    from app.agent.v3 import turn as turn_mod
+
+    with monkeypatch.context() as m:
+
+        async def never(*_a, **_k):
+            raise AssertionError("다른 공사 질문으로 답을 만들면 안 돼요")
+
+        m.setattr(turn_mod, "run_turn", never)
+        r = ask(
+            api,
+            text="견적 합계 얼마예요?",
+            chat_id=cid,
+            context={"screen": "standard", "project_id": b},
+        )
+    # 남의 대화 · 없는 대화와 같은 응답
+    assert r.status_code == 404 and r.json() == ask(api, chat_id=str(uuid.uuid4())).json()
+    assert str(query("select project_id from chats")[0]["project_id"]) == a
+    assert query("select count(*) as n from chat_messages")[0]["n"] == 2
+    # 같은 공사로는 이어 물어요
+    more = ask(
+        api, text="초배가 뭐예요?", chat_id=cid, context={"screen": "standard", "project_id": a}
+    )
+    assert done(more)["chat_id"] == cid
 
 
 def test_someone_elses_project_is_404_and_writes_no_chat(api):
