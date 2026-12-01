@@ -100,6 +100,27 @@ def test_numbers_outside_evidence_are_dropped(monkeypatch):
     assert res.part is None and res.why == "all_dropped" and res.dropped
 
 
+@pytest.mark.parametrize(("policy", "kept"), [([], True), (["period"], False)])
+def test_evidence_period_is_kept_unless_the_work_period_is_asked(policy, kept, monkeypatch):
+    """근거 글의 '하루 전'은 옮기고, 공사 기간을 물은 답에는 계산 엔진 값만 남겨요."""
+    from app.agent.v3 import agent_desk
+    from app.agent.v3.specialists.floor import desk
+
+    kb = repo_kb()
+    ref = next(
+        x.chunk.ref for x in kb.ix.items if "하루 전" in x.chunk.text and "보일러" in x.chunk.text
+    )
+    task = _task("마루 깔 때 보일러 꺼야 해요?")
+    task.policy = policy
+    st = agent_desk.State(desk.FLOOR)
+    st.hits[ref] = agent_loop.bm25.Hit(ref, "", "", "", "", "", kb.ix.by_ref[ref].chunk.text, 1.0)
+    text = "네, 마루 시공 하루 전에는 보일러를 꺼요."
+    sents = agent_loop.parse(json.dumps({"sentences": [{"text": text, "cites": [ref]}]}))
+    free = trade_agent.run(task, kb)
+    part, _ = agent_loop.build(task, kb, free, st, sents, "", [], judged={text: "supported"})
+    assert (part is not None and part.sections[0].sentences[0].text == text) is kept
+
+
 def test_unshown_cite_is_removed(monkeypatch):
     def answer(m):
         r, ref = _answer_from_last_tool(m)
@@ -206,6 +227,34 @@ def test_ask_after_handoff_keeps_handed_answer(monkeypatch):
     got = [x.text for s in res.part.sections for x in s.sentences] + res.part.unknown
     want = [x.text for s in handed.sections for x in s.sentences] + handed.unknown
     assert want and all(w in got for w in want)  # 맡긴 공종 답이 버려지지 않아요
+
+
+def test_answer_does_not_carry_the_handed_trade_unknown(monkeypatch):
+    """바닥 답이 있으면 맡긴 공종이 못 찾았다는 줄은 답 끝에 붙지 않아요."""
+    from app.agent.v3 import agent_desk, templates
+
+    real = agent_desk.handoff
+
+    def handed(args, task, kb, st):
+        out = real(args, task, kb, st)
+        st.handoff.unknown = [templates.UNKNOWN]
+        return out
+
+    monkeypatch.setitem(agent_desk.RUN, "handoff", (handed, {"trade"}))
+    script = Script([_reply(calls=[_call("search_knowledge", {"query": "강마루"}),
+                                   _call("handoff", {"trade": "tile"}, 1)]),
+                     lambda m: _answer_from_search(m)])  # fmt: skip
+    res, _ = _run(_task("거실 마루랑 현관 타일 같이 봐 주세요"), script, monkeypatch)
+    assert res.why == "ok" and templates.UNKNOWN not in res.part.unknown
+
+
+def _answer_from_search(messages):
+    body = json.loads(next(m for m in messages if m["role"] == "tool")["content"])
+    d = next(x for x in body["data"] if not x["ref"].startswith("card:"))
+    words = " ".join(w for w in d["text"].split() if not any(ch.isdigit() for ch in w))[:60]
+    return _reply(
+        json.dumps({"sentences": [{"text": words, "cites": [d["ref"]]}]}, ensure_ascii=False)
+    )
 
 
 def test_user_message_masks_and_tool_data_is_not_instruction(monkeypatch):

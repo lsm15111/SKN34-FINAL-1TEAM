@@ -195,6 +195,13 @@ def test_scope_catches_work_words_not_floor_explanations():
     loose = "난방 배관은 직접 옮기고 관리사무소에 알리면 돼요."
     assert tools.scope(loose, True) == tools.SCOPE[0][1]
     assert tools.scope("석면 조사 꼭 해야 하나요") == tools.SCOPE[1][1]
+    # 석면 글은 직접 손대지 말라는 말부터 해요
+    assert "직접 뜯거나 깨지 말고" in tools.SCOPE[1][1]
+    # 누수 · 습기를 의심하라는 문장은 남기고, 직접 손대게 하는 문장은 그대로 바꿔요
+    leak = "누수가 의심되면 전문가에게 난방 배관 통수 시험을 요청할 수 있어요."
+    assert tools.scope(leak, True) is None
+    assert tools.scope("난방 배관을 열어 누수를 확인해요.", True) == tools.SCOPE[0][1]
+    assert tools.scope("분배기를 직접 풀어 누수가 의심되는 곳을 봐요.", True) == tools.SCOPE[0][1]
     # 바닥 설명에 나오는 말은 그대로
     assert tools.scope("강마루는 바닥 난방 열이 잘 전해져요.") is None
     assert tools.scope("시공 뒤 보일러를 약하게 켜서 말려요.") is None
