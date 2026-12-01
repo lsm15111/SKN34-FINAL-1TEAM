@@ -23,7 +23,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +79,7 @@ COVER = (
             r"표준\s*견적서.{0,24}(?:안\s*들|들어가지\s*않|포함되지|포함하지|따로|별도|빠|제외)"
         ),
     ),
+    ("바닥재부터 골라", re.compile(r"(?:바닥재|마루|장판)[^.]{0,20}골라")),
     ("마루는 강마루 기준", re.compile(r"강마루\s*(?:를\s*)?(?:기준|로\s*(?:계산|보|본))")),
     (
         "걸레받이 · 현관과 발코니 타일은",
@@ -347,7 +348,11 @@ def build(
         ]
     )
     shown = set(hits) | set(cards)
-    kept, dropped = check.section(sec, allowed, calc_text=calc_text, shown=shown, prompt=prompt)
+    # 근거 글의 기간('시공 하루 전')은 옮길 수 있어요. 공사 기간을 물은 답에는 계산 엔진 값만 써요
+    spans = [] if "period" in task.policy else [*evidence, *map(card_text, cards.values())]
+    kept, dropped = check.section(
+        sec, allowed, calc_text="\n".join([calc_text, *spans]), shown=shown, prompt=prompt
+    )
     if removed is not None:  # 숫자 · 표현 검사에서 빠진 문장도 남겨요(고쳐 쓰기 · 평가 기록)
         left = {x.text for x in kept.sentences} if kept else set()
         removed += [x.text for x in sents if check.mask(x.text).strip() not in left]
@@ -389,8 +394,8 @@ def build(
     part.used_cards = tags
     part.used_chunks = cited
     part.dropped = dropped
-    if st.handoff is not None:
-        _merge(part, st.handoff)
+    if st.handoff is not None:  # 이미 답했으니 맡긴 공종의 '확인하지 못했어요'는 붙이지 않아요
+        _merge(part, replace(st.handoff, unknown=[]))
     return part, dropped
 
 

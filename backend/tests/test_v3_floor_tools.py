@@ -195,12 +195,57 @@ def test_scope_catches_work_words_not_floor_explanations():
     loose = "난방 배관은 직접 옮기고 관리사무소에 알리면 돼요."
     assert tools.scope(loose, True) == tools.SCOPE[0][1]
     assert tools.scope("석면 조사 꼭 해야 하나요") == tools.SCOPE[1][1]
+    # 석면 글은 직접 손대지 말라는 말부터 해요
+    assert "직접 뜯거나 깨지 말고" in tools.SCOPE[1][1]
+    # 누수 · 습기를 의심하라는 문장은 남기고, 직접 손대게 하는 문장은 그대로 바꿔요
+    leak = "누수가 의심되면 전문가에게 난방 배관 통수 시험을 요청할 수 있어요."
+    assert tools.scope(leak, True) is None
+    assert tools.scope("난방 배관을 열어 누수를 확인해요.", True) == tools.SCOPE[0][1]
+    assert tools.scope("분배기를 직접 풀어 누수가 의심되는 곳을 봐요.", True) == tools.SCOPE[0][1]
     # 바닥 설명에 나오는 말은 그대로
     assert tools.scope("강마루는 바닥 난방 열이 잘 전해져요.") is None
     assert tools.scope("시공 뒤 보일러를 약하게 켜서 말려요.") is None
     assert tools.scope("수용성 에폭시 접착제를 써요.") is None
     assert tools.scope("온돌마루는 합판 위에 무늬목을 붙여요.") is None
     assert not any(ch.isdigit() for _, fixed in tools.SCOPE for ch in fixed)
+
+
+def test_search_result_has_no_enough_flag():
+    _, data, _ = _call("search_knowledge", {"query": "강마루 들뜸"})
+    assert set(data) == {"note", "data"}
+
+
+def test_floor_search_also_uses_the_customer_words(monkeypatch):
+    """LLM 검색어에서 빠진 고객 말로도 찾고, 낱말을 동의어로 바꿔 찾지 않아요."""
+    seen = []
+    real = retrieval.search3.search
+
+    def spy(ix, q, **kw):
+        seen.append((q, kw["synonyms"]))
+        return real(ix, q, **kw)
+
+    monkeypatch.setattr(retrieval.search3, "search", spy)
+    kb, asked = repo_kb(), "장판이 우는데 왜 그래요?"
+    got = [h.ref for h in retrieval.search(kb, "바닥재 하자 점검", asked).hits]
+    assert seen == [("바닥재 하자 점검", False), (asked, False)]
+    # 두 말로 다 찾은 글이 LLM 검색어로만 찾은 글보다 앞이에요
+    both = [
+        {h.ref for h in real(kb.ix, q, trades=["floor"], tags=kb.tags, k=20, synonyms=False).hits}
+        for q, _ in seen
+    ]
+    common = [r for r in got if r in both[0] & both[1]]
+    assert common and got[: len(common)] == common and len(got) == len(set(got))
+
+
+def test_synonyms_stay_on_for_other_trades(monkeypatch):
+    from app.knowledge import search3
+
+    seen = []
+    monkeypatch.setattr(search3.bm25, "_syn_query", lambda q: seen.append(q))
+    kb = repo_kb()
+    search3.search(kb.ix, "벽지 들뜸", trades=["dobae"], tags=kb.tags)
+    search3.search(kb.ix, "마루 들뜸", trades=["floor"], tags=kb.tags, synonyms=False)
+    assert seen == ["벽지 들뜸"]
 
 
 def test_search_shows_matching_answer_card_first():

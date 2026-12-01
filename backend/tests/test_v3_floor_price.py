@@ -212,6 +212,15 @@ def test_thickness_buttons_are_the_keys_the_price_reads():
         ("강마루가 장판보다 비싸요?", True),
         ("강마루 깔면 비용이 비싸지나요?", False),
         ("강마루가 장판보다 비싸지 않아요?", True),
+        # 금액 낱말 없이 견적을 내 달라는 말
+        ("강마루 견적 좀 뽑아 주세요", True),
+        ("장판으로도 뽑아 주세요", True),
+        ("장판 견적 내줘", True),
+        ("강마루 견적 산출해 주세요", True),
+        ("마루 견적 산출은 어떻게 해요?", False),
+        ("견적 받을 때 뭘 봐요?", False),
+        ("견적 비교는 어떻게 해요?", False),
+        ("장판에 박힌 못 뽑아 주세요", False),
     ],
 )
 def test_only_price_questions_get_prices(text, want):
@@ -368,9 +377,11 @@ def test_tool_returns_engine_values_and_registers_boxes():
         "전용 84.9㎡ 집 전체(욕실 · 현관 · 발코니 빼고), 부가세 포함"
     )
     assert st.calc_refs[-1] == "floor.sheet50.total" and body["ask_first"] is None
+    # 첫 문장으로 쓸 금액 글: 계산 엔진 합계를 화면과 같은 꼴로
+    assert price.won(FLOOR[3].total) in body["first"]
     body, st = _tool("바닥 얼마예요?")
     assert body["ask_first"] == "floor.kind" and body["quotes"] == agent_desk.NO_CALC
-    assert st.calc_refs == []
+    assert st.calc_refs == [] and body["first"] == ""
     body, st = _tool("데코타일 얼마예요?")
     assert body["quotes"] == agent_desk.NO_CALC and st.calc_refs == []
 
@@ -414,6 +425,31 @@ def test_llm_answer_still_asks_the_kind_first(monkeypatch):
     monkeypatch.setattr(llm, "chat_tools", Script(_say("금액은 실측 뒤 견적서에서 확인해 보세요.")))
     a = _ask("바닥 비용 얼마나 들어요?", mode="llm")
     assert not a.calc and a.ask is not None and a.ask.slot == "floor.kind"
+
+
+def test_kind_is_still_asked_when_a_handed_trade_shows_its_total(monkeypatch):
+    """맡긴 도배 답에 표준견적서 합계가 있어도 바닥재 고르는 단추는 빠지지 않아요."""
+    from app.agent.v3 import agent_desk as desk_mod
+    from app.agent.v3.schemas import CalcBox
+
+    real = desk_mod.handoff
+
+    def handed(args, task, kb, st):
+        out = real(args, task, kb, st)
+        st.handoff.calc = [CalcBox(label="표준견적서 합계", ref="standard.total", amount=1)]
+        return out
+
+    monkeypatch.setitem(desk_mod.RUN, "handoff", (handed, {"trade"}))
+    monkeypatch.setattr(llm, "structured", _down)
+    call = {
+        "text": "",
+        "tool_calls": [{"id": "c0", "name": "handoff", "arguments": {"trade": "dobae"}}],
+    }
+    say = _say("금액은 실측 뒤 견적서에서 확인해 보세요.")
+    monkeypatch.setattr(llm, "chat_tools", Script(call, say))
+    a = _ask("바닥 비용 얼마나 들어요?", mode="llm")
+    assert a.ask is not None and a.ask.slot == "floor.kind"
+    assert [c.ref for c in a.calc] == ["standard.total"]
 
 
 def test_llm_cannot_write_a_price_of_its_own(monkeypatch):

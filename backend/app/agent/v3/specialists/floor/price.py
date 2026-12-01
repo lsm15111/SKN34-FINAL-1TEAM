@@ -35,6 +35,11 @@ PRICE = re.compile(
 COST = re.compile(
     r"(?:시공|공사|자재|재료|인건|설치|교체)비(?:가|는|용)?\s*(?:얼마|알려|궁금|좀|요\s*\?|\?)"
 )
+# 금액 낱말 없이 견적을 내 달라는 말('강마루 견적 뽑아 주세요' · '장판으로도 뽑아 줘')
+QUOTE = re.compile(
+    r"견적\s*(?:을|도|만)?\s*(?:좀|한번|바로)?\s*(?:뽑|알려|보여|(?:내|(?:산출|계산)해)\s?[줘주])"
+    r"|(?:마루|장판|바닥)(?:으로|로)?(?:도|만)?\s*(?:좀)?\s*뽑아\s?[줘주]"
+)
 # 값이 아니라 까닭 · 방식을 묻는 말('어떻게 정해져요' · '더 나오는 이유' · '더 비싸져요')과
 # 돈을 더 줘야 하는지 묻는 말('추가 비용을 달라는데')은 카드가 답해요
 WHY = re.compile(
@@ -110,8 +115,10 @@ class Answer:
 
 def asked_price(task: Task) -> bool:
     text = f"{task.asked} {task.text}"
+    if WHY.search(text):
+        return False
     asked = "price" in policy_of(text) or COST.search(text)
-    return bool(asked and not WHY.search(text) and PRICE.search(NOT_PRICE.sub("", text)))
+    return bool(QUOTE.search(text) or (asked and PRICE.search(NOT_PRICE.sub("", text))))
 
 
 def _thickness(text: str) -> tuple[str, ...] | None:
@@ -309,6 +316,7 @@ def estimate(task: Task, brief: dict[str, str]) -> dict | None:
     keys = list(dict.fromkeys(r.split(".")[1] for r in got.refs))
     return {
         "refs": got.refs,
+        "first": got.head,
         "say": got.lines,
         "ask_first": "floor.kind" if got.ask else None,
         "quotes": [
