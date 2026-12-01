@@ -193,7 +193,7 @@ def search_knowledge(args: dict, task: Task, kb: KB, st: State) -> Out:
         data.insert(
             0, {"ref": c.tag, "source": "믿집 답 카드", "text": mask(card_text(c)[:CARD_TEXT])}
         )
-    return Out(_json({"note": DATA_NOTE, "enough": res.enough, "data": data}))
+    return Out(_json({"note": DATA_NOTE, "data": data}))
 
 
 def project_facts(args: dict, task: Task, kb: KB, st: State) -> Out:

@@ -34,16 +34,18 @@ def search(
     k: int = 6,
     policy_text: str | None = None,
     exclude_kinds: frozenset[str] = frozenset(),
+    synonyms: bool = True,
 ) -> bm25.Result:
     """검색어(+ 동의어)를 BM25로 찾아 RRF로 합치고 출처 등급 · 공종 무게를 더한다.
 
     법 · 안전 · 금액 질문은 블로그 · 후기를 뺀다(bm25.POLICY). exclude_kinds: 더 뺄 출처 종류(예: 책).
+    synonyms: 낱말을 동의어로 바꾼 검색어('강마루' → '강바닥재')로도 찾을지.
     """
     if not ix.items:
         return bm25.Result([], False, [])
     main = (q or "")[:80]
     qs_all = [main]
-    syn = bm25._syn_query(main)
+    syn = bm25._syn_query(main) if synonyms else None
     if syn and syn not in qs_all:
         qs_all.append(syn)
     kinds, exclude = bm25.policy_of(policy_text or main)

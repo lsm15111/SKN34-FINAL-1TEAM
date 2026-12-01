@@ -203,6 +203,44 @@ def test_scope_catches_work_words_not_floor_explanations():
     assert not any(ch.isdigit() for _, fixed in tools.SCOPE for ch in fixed)
 
 
+def test_search_result_has_no_enough_flag():
+    _, data, _ = _call("search_knowledge", {"query": "강마루 들뜸"})
+    assert set(data) == {"note", "data"}
+
+
+def test_floor_search_also_uses_the_customer_words(monkeypatch):
+    """LLM 검색어에서 빠진 고객 말로도 찾고, 낱말을 동의어로 바꿔 찾지 않아요."""
+    seen = []
+    real = retrieval.search3.search
+
+    def spy(ix, q, **kw):
+        seen.append((q, kw["synonyms"]))
+        return real(ix, q, **kw)
+
+    monkeypatch.setattr(retrieval.search3, "search", spy)
+    kb, asked = repo_kb(), "장판이 우는데 왜 그래요?"
+    got = [h.ref for h in retrieval.search(kb, "바닥재 하자 점검", asked).hits]
+    assert seen == [("바닥재 하자 점검", False), (asked, False)]
+    # 두 말로 다 찾은 글이 LLM 검색어로만 찾은 글보다 앞이에요
+    both = [
+        {h.ref for h in real(kb.ix, q, trades=["floor"], tags=kb.tags, k=20, synonyms=False).hits}
+        for q, _ in seen
+    ]
+    common = [r for r in got if r in both[0] & both[1]]
+    assert common and got[: len(common)] == common and len(got) == len(set(got))
+
+
+def test_synonyms_stay_on_for_other_trades(monkeypatch):
+    from app.knowledge import search3
+
+    seen = []
+    monkeypatch.setattr(search3.bm25, "_syn_query", lambda q: seen.append(q))
+    kb = repo_kb()
+    search3.search(kb.ix, "벽지 들뜸", trades=["dobae"], tags=kb.tags)
+    search3.search(kb.ix, "마루 들뜸", trades=["floor"], tags=kb.tags, synonyms=False)
+    assert seen == ["벽지 들뜸"]
+
+
 def test_search_shows_matching_answer_card_first():
     _, data, st = _call("search_knowledge", {"query": "장판이 강마루보다 싼가요?"})
     first = data["data"][0]
