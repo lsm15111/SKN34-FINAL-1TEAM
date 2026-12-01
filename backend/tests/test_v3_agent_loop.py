@@ -229,6 +229,15 @@ def test_ask_after_handoff_keeps_handed_answer(monkeypatch):
     assert want and all(w in got for w in want)  # 맡긴 공종 답이 버려지지 않아요
 
 
+def test_notice_copied_word_for_word_is_not_added_again():
+    from app.agent.v3.schemas import Sentence
+
+    note = "기본 정보에 집 면적을 넣어 두면 강마루 · 장판 금액을 계산해 드려요."
+    other = Sentence(text="강마루 금액은 아직 없어요.")
+    assert agent_loop.missing([note], [other, Sentence(text=note)]) == []
+    assert agent_loop.missing([note], [other]) == [note]
+
+
 def test_answer_does_not_carry_the_handed_trade_unknown(monkeypatch):
     """바닥 답이 있으면 맡긴 공종이 못 찾았다는 줄은 답 끝에 붙지 않아요."""
     from app.agent.v3 import agent_desk, templates

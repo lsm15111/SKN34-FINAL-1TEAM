@@ -163,6 +163,8 @@ def missing(notes: list[str], sents: list[Sentence]) -> list[str]:
     text = " ".join(x.text for x in sents)
     out = []
     for n in notes:
+        if n in text:  # 고지를 글자 그대로 옮겨 쓴 답
+            continue
         rule = next((pat for key, pat in COVER if key in n), None)
         if rule is None or not rule.search(text):
             out.append(n)
