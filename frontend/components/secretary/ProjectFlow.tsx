@@ -289,6 +289,22 @@ export function ProjectFlow({ data }: { data: FlowData }) {
     toPlanFirst.current = false;
     end.current?.scrollIntoView({ block: "end" });
   }, [asks.length, fresh, now, done.length]);
+  // 답이 오면 그 답까지 내려요. 답이 대화 칸보다 길면 질문부터 보이게 맞춰요
+  const log = useRef<HTMLDivElement>(null);
+  const lastAsk = useRef<HTMLDivElement>(null);
+  const tail = asks[asks.length - 1];
+  const answered = !!tail && tail.past == null && !!(tail.out || tail.err);
+  useEffect(() => {
+    if (!answered) return;
+    requestAnimationFrame(() => {
+      const box = log.current, el = lastAsk.current;
+      if (!box || !el) return;
+      const max = box.scrollHeight - box.clientHeight;
+      const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 12;
+      const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      box.scrollTo({ top: Math.max(0, Math.min(max, el.offsetHeight > box.clientHeight ? top : max)), behavior: smooth ? "smooth" : "auto" });
+    });
+  }, [answered, asks.length]);
   // 비교 칸에서 재재가 말한 업체가 보이게 옮겨요(업체 칸은 VendorRows가 옮겨요)
   useEffect(() => {
     if ((tab === 3 || tab === 4) && (hi.length || focus)) requestAnimationFrame(() => document.querySelector("#jj-board [data-hi]")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
@@ -837,7 +853,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       <div className={s.body}>
         <section className={s.chat} aria-label={allOn ? "재재와 대화 · 전체" : multi ? `재재와 대화 · ${TRADE_WORD[active]}` : "재재와 대화"}>
           <AiActionContext.Provider value={onAiAction}>
-          <div className={`${s.msgs} ${s.log}`} role="log" aria-live="polite">
+          <div ref={log} className={`${s.msgs} ${s.log}`} role="log" aria-live="polite">
             {shown.map((c) => (
               <div key={c.key} className={`${s.bot} ${c.alert ? s.alert : ""}`}>
                 <div className={s.face}><Jaejae mouth={c.alert ? "open" : "smile"} /></div>
@@ -847,7 +863,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
             {done.map((t, i) => <p key={`d${i}`} className={s.done} role="status">✓ {t}</p>)}
             {err ? <p className="mj-error" role="alert">{err}</p> : null}
             {asks.map((a, i) => (
-              <div key={`a${i}`} className={s.msgs} style={{ padding: 0 }}>
+              <div key={`a${i}`} ref={i === asks.length - 1 ? lastAsk : undefined} className={s.msgs} style={{ padding: 0 }}>
                 <p className={s.me}>{a.q}</p>
                 <div className={s.bot}><div className={s.face}><Jaejae mouth={a.out ? "smile" : "flat"} /></div><div className={s.bubble}><span className={s.who}>재재</span>
                   {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
