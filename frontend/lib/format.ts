@@ -43,6 +43,12 @@ export function eulReul(word: string): string {
   return `${word}${(c - 0xac00) % 28 === 0 ? "를" : "을"}`;
 }
 
+/** 이름 여럿 잇기: max개까지는 다, 넘으면 앞 (max-1)개 + '외 N'. "목공 · 타일 외 2" */
+export function foldNames(names: readonly string[], max = 3): string {
+  if (names.length <= max) return names.join(" · ");
+  return `${names.slice(0, max - 1).join(" · ")} 외 ${names.length - (max - 1)}`;
+}
+
 /** 받침에 맞춰 로/으로를 붙인다: "결도배" → "결도배로", "마루와벽" → "마루와벽으로" (ㄹ 받침은 "로") */
 export function euro(word: string): string {
   const c = word.charCodeAt(word.length - 1);

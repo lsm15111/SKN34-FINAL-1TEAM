@@ -2,7 +2,8 @@
 // 금액 · 수량은 여기서 만들지 않아요(서버 계산 엔진). 단위만 바꿔요: 평 → ㎡(넣기 도움, C03) · 만 원 → 원(예산 칸).
 // 칸 이름은 API HomeInfoIn과 같아요(dev-03 mj_guest_v3 info). 넣는 동안은 덜 찬 값도 두니 Draft로 따로 둬요.
 import type { Schemas } from "@/lib/backend/client";
-import { dateShort, won } from "@/lib/format";
+import { dateShort, foldNames, won } from "@/lib/format";
+import { TRADE_ORDER, tradeLabel } from "@/lib/labels";
 import { ROOMS, roomCount } from "./rooms";
 
 export type HomeInfo = Schemas["HomeInfoIn"];
@@ -258,10 +259,14 @@ export const stepIndex = (current: number | null | undefined): number => Math.ma
 /** API 단계 번호 → 단계 이름 '업체 담기' */
 export const stepName = (current: number | null | undefined): string => STEP_NAMES[stepIndex(current)];
 
-/** 공사 이름 '상계동 아파트 도배'(동이 없으면 구) */
+/** 공사 이름 '상계동 아파트 목공 · 도배'(동이 없으면 구). 공정은 공사 순서로, 넷부터는 '목공 · 타일 외 2'로 줄여요 */
 export function projectName(emd: string | null | undefined, region: string, trades: string[]): string {
   const place = emd || region.split(" ").at(-1) || region;
-  const t = trades.length ? trades.map((k) => (k === "dobae" ? "도배" : k === "mokgong" ? "목공" : k === "floor" ? "마루" : k === "tile" ? "타일" : k)).join(" · ") : "도배";
+  const at = (k: string) => {
+    const i = (TRADE_ORDER as readonly string[]).indexOf(k);
+    return i < 0 ? TRADE_ORDER.length : i;
+  };
+  const t = trades.length ? foldNames([...trades].sort((a, b) => at(a) - at(b)).map(tradeLabel)) : "도배";
   return `${place} 아파트 ${t}`;
 }
 
