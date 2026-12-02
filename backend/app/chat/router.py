@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.deps import require_role
+from app.auth.deps import require_role, require_role_short
 from app.auth.models import User
 from app.chat import service
 from app.chat.schemas import AiFaqOut, AiThreadDetailOut, AiThreadOut, AiTurnIn, AiTurnOut
@@ -48,7 +48,9 @@ async def _stream(out: AiTurnOut) -> AsyncIterator[str]:
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}, "description": "done 몸통 = AiTurnOut"}},
 )
-async def turn(body: AiTurnIn, user: User = Depends(require_role("customer"))) -> StreamingResponse:
+async def turn(
+    body: AiTurnIn, user: User = Depends(require_role_short("customer"))
+) -> StreamingResponse:
     out = await service.ai_turn(user, body, today_seoul())
     return StreamingResponse(_stream(out), media_type="text/event-stream", headers=SSE_HEADERS)
 

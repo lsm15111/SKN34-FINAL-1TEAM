@@ -160,6 +160,40 @@ def test_stale_rev_is_409_and_saves_nothing(api, monkeypatch):
     assert query("select count(*) as n from chat_messages")[0]["n"] == 2
 
 
+def test_turn_holds_no_db_connection_while_answering(api, monkeypatch):
+    """답을 만드는 동안(LLM을 기다리는 동안) 이 요청은 DB 연결을 쥐지 않는다.
+    쥐고 있으면 턴이 겹칠 때 연결 묶음이 바닥나 10초 뒤 500이 난다."""
+    from sqlalchemy import event
+
+    from app.agent.v3 import turn as turn_mod
+    from app.db import engine
+
+    use(api, signup(api))
+    held, seen = [0], []
+
+    def out(*_):
+        held[0] += 1
+
+    def back(*_):
+        held[0] -= 1
+
+    real = turn_mod.run_turn
+
+    async def watched(*a, **k):
+        seen.append(held[0])
+        return await real(*a, **k)
+
+    monkeypatch.setattr(turn_mod, "run_turn", watched)
+    event.listen(engine.sync_engine, "checkout", out)
+    event.listen(engine.sync_engine, "checkin", back)
+    try:
+        done(ask(api))
+    finally:
+        event.remove(engine.sync_engine, "checkout", out)
+        event.remove(engine.sync_engine, "checkin", back)
+    assert seen == [0]
+
+
 @pytest.mark.parametrize("text", ["", "가" * 1001])
 def test_text_length_is_limited(api, text):
     use(api, signup(api))
