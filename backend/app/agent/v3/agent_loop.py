@@ -69,10 +69,13 @@ EMERGENCY = re.compile(
     r"(?<!\d)(119|112|1372)(?:에|로|번|\s*소비자)[^.]{0,20}(?:신고|연락|전화|상담|문의|요청|물어)"
 )
 FIX_CITES = (
-    "아래 문장은 근거 글과 맞지 않아 고객에게 보이지 않아요. 근거 글의 낱말을 살려 다시 쓰고 맞는 ref를 달아 주세요. "
-    "근거가 없으면 사실을 말하지 말고 '…는 믿집 자료에 없어요'나 확인할 곳 안내로 바꾸거나 빼 주세요. 첫 문장은 질문의 "
-    "답으로 두고, 나머지 문장은 그대로 넣되 같은 말을 두 번 쓰지 말고 JSON 전체를 다시 써 주세요."
+    "아래 문장은 근거 글과 맞지 않아 고객에게 보이지 않아요. 숫자 · 업체 · 법 · 약관 · 보증 · 위험 단정은 근거 글이나 "
+    "도구 결과에 있는 것만 낱말을 살려 맞는 ref를 달아 다시 쓰고, 없으면 빼 주세요. 근거가 없는 일반 원리 · 집에서 볼 점은 "
+    "'보통 …하는 편이에요'처럼 일반론으로, 숫자 없이 cites를 비워 다시 써도 돼요. 첫 문장은 질문의 답으로 두고, 나머지 "
+    "문장은 그대로 넣되 같은 말을 두 번 쓰지 말고 JSON 전체를 다시 써 주세요."
 )
+# 업체 찾기 결과의 업체 이름
+NAME = re.compile(r'"ref":\s*"vendor:\d+",\s*"name":\s*"([^"]{2,30})"')
 # 앞 문장이 검사에서 빠진 뒤 남은 첫 문장 앞의 이음말은 떼요
 LEAD = re.compile(r"^(?:다만|또한|그리고|그래서|따라서|하지만|그러나|게다가|특히)\s*,?\s*")
 
@@ -241,6 +244,9 @@ def ground(
             cites = good or [r for r in refs if r in near]
         elif v == "no_claim":
             keep, cites = not agent_verify.blocked(x.text), []
+        elif v == "general":  # 일반론은 근거 없이 두되, 앱 사실 · 위험 낱말 · 업체 이름이 들면 빼요
+            named = any(n in x.text for n in NAME.findall(tools))
+            keep, cites = not (agent_verify.strict(x.text) or named), []
         elif v is not None:
             keep, cites = False, []
         else:

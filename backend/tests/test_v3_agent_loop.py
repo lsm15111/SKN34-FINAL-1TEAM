@@ -839,3 +839,90 @@ def test_time_limit_is_for_the_whole_turn_not_only_the_first_call(monkeypatch):
 
     res, _ = _run(_task(), waits, monkeypatch)
     assert res.why == "ok" and res.calls == 2
+
+
+def test_general_principles_and_home_checks_stay_without_cites(monkeypatch):
+    rule = ("보통 현장에서는 습기가 많은 벽에서 벽지가 먼저 들뜨는 편이에요.", False)
+    look = ("창틀 아래 벽지에 물자국이 있는지 먼저 확인해 보세요.", False)
+    days = ("보통 2~3일이면 끝나는 편이에요.", False)
+    duty = ("보통 들뜸은 시공 업체 책임인 경우가 많아요.", False)
+    _judge(monkeypatch, {"보통": "general", "있는지": "general"})
+    res, _ = _run(_task(), _one_search([rule, look, days, duty]), monkeypatch)
+    texts = _texts(res)
+    assert rule[0] in texts and look[0] in texts
+    kept = {x.text: x.cites for x in res.part.sections[-1].sentences}
+    assert kept[rule[0]] == [] and kept[look[0]] == []  # 일반론은 근거 번호를 달지 않아요
+    assert set(res.removed) == {days[0], duty[0]}  # 숫자 · 책임은 근거로만
+
+
+def test_general_verdict_ranks_between_no_claim_and_unsupported(monkeypatch):
+    from app.agent.v3 import agent_verify
+
+    def answer(*vs):
+        async def fake(role, schema, messages):
+            return schema(items=[{"i": 0, "v": v} for v in vs])
+
+        monkeypatch.setattr(llm, "structured", fake)
+        return asyncio.run(agent_verify.judge("q", ["하나예요."], {}, []))["하나예요."]
+
+    assert answer("general", "no_claim") == "general"
+    assert answer("general", "unsupported") == "unsupported"
+
+
+def test_general_sentence_naming_a_found_vendor_is_dropped():
+    from app.agent.v3.schemas import Section, Sentence
+
+    kb = repo_kb()
+    named = "보통 노원마루처럼 리뷰가 많은 곳이 꼼꼼한 편이에요."
+    rule = "보통 리뷰 수와 실측 답 시간을 함께 보는 편이에요."
+    sec = Section(
+        sentences=[Sentence(text=named), Sentence(text=rule)], source="llm", route="trade"
+    )
+    tools = json.dumps({"data": [{"ref": "vendor:1", "name": "노원마루"}]}, ensure_ascii=False)
+    out, _, removed = agent_loop.ground(
+        sec, kb, None, "리뷰 많은 업체", judged=dict.fromkeys([named, rule], "general"), tools=tools
+    )
+    assert [x.text for x in out.sentences] == [rule] and removed == [named]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "보통 2~3일 걸리는 편이에요.",
+        "보통 하루면 끝나는 편이에요.",
+        "평당 단가는 업체마다 달라요.",
+        "건축법상 신고해야 하는 편이에요.",
+        "하자 보증 기간이 따로 있는 편이에요.",
+        "이 집은 습기가 많은 편이에요.",
+        "믿집이 대신 고쳐 주는 편이에요.",
+        "가스 냄새는 보통 금방 빠지는 편이에요.",
+    ],
+)
+def test_app_facts_and_hazards_are_strict(text):
+    assert agent_loop.agent_verify.strict(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "보통 습기가 많은 벽에서 벽지가 먼저 들뜨는 편이에요.",
+        "공법에 따라 마감 느낌이 달라지는 편이에요.",
+        "시공 방법은 바닥 상태를 보고 정하는 경우가 많아요.",
+        "벽 모서리에 물자국이 있는지 확인해 보세요.",
+    ],
+)
+def test_general_lines_and_home_checks_are_not_strict_and_pass_the_fallback(text):
+    assert not agent_loop.agent_verify.strict(text)
+    assert agent_loop.agent_verify.plain(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "보통 2~3일이면 끝나는 편이에요.",
+        "보통 시너로 닦는 편이에요.",
+        "벽지가 들뜨는 건 습기 때문이에요.",
+    ],
+)
+def test_fallback_still_drops_numbers_hazards_and_unframed_claims(text):
+    assert not agent_loop.agent_verify.plain(text)

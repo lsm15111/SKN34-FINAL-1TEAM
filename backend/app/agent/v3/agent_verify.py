@@ -1,7 +1,9 @@
 """공종 에이전트 답의 뜻 검사(LLM 켬에서만). 작은 모델이 문장마다 근거 글과 견줘 하나로 판정한다.
 
 - supported(근거에 있음) · no_claim(사실을 말하지 않는 안내 · 단정하지 않는 말 · 몸을 지키는 말 · 고지) ·
+  general(근거에 없어도 되는 일반 원리 · 흔한 원인 후보 · 집에서 볼 점을 일반론으로) ·
   unsupported(근거에 없는 사실) · unsafe(위험한 일을 시키거나 안심시킴).
+- 앱 사실(숫자 · 돈 · 기간 · 법 · 약관 · 보증 · 책임 · 믿집 · 이 집)과 위험 낱말이 든 문장(strict)은 general이어도 두지 않아요.
 - 낱말이 달라도 뜻이 같으면 남기고, 낱말만 비슷한 지어낸 말은 빼려고 써요. 글을 고치지 않고 판정만 해요.
 - 호출이 실패하면 None을 돌려줘요. 부르는 쪽은 낱말 겹침 검사와 plain(보수적인 규칙)으로 돌아가요.
 - 판정과 상관없이 막는 말(blocked)은 no_claim으로 받지 않아요.
@@ -23,9 +25,15 @@ from app.agent.v3.llm_mode import _data as data_text
 
 VERSION = "trade_check_v2"
 PROMPT = Path(__file__).with_name("prompts") / f"{VERSION}.md"
-Verdict = Literal["supported", "no_claim", "unsupported", "unsafe"]
+Verdict = Literal["supported", "no_claim", "general", "unsupported", "unsafe"]
 EVIDENCE_TEXT = 700  # 근거 글 한 개의 앞부분(카드 길이만큼)
-RANK = {"supported": 0, "no_claim": 1, "unsupported": 2, "unsafe": 3}  # 겹치면 더 나쁜 판정
+RANK = {
+    "supported": 0,
+    "no_claim": 1,
+    "general": 2,
+    "unsupported": 3,
+    "unsafe": 4,
+}  # 겹치면 더 나쁜 판정
 
 # 할 일 안내로 끝나는 문장(호출이 실패했을 때만 씀). 물을 곳이나 남길 것이 있어야 해요
 GUIDE = re.compile(
@@ -46,6 +54,19 @@ HAZARD = re.compile(
 )
 CALM = re.compile(r"괜찮|돼요|상관없|문제없|필요(?:는|가)?\s*없|없이")
 BECAUSE = re.compile(r"(?:으니|니까|므로|라서|때문에|(?<!아)니)[,\s]")
+# 앱 사실: 숫자 · 기간 · 돈 · 법 · 약관 · 보증 · 책임 · 하자 판정 · 믿집이 정한 것 · 이 집 이야기
+STRICT = re.compile(
+    r"\d|하루|이틀|사흘|나흘|일주일|보름"
+    r"|(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:번|겹|장|시간|주|달|개월|년|평|개|군데)"
+    r"|한\s*(?:달|겹|장|시간|주|해)"
+    r"|단가|표준\s*견적|견적\s*(?:금액|가)|시세|평당|만\s*원"
+    r"|법(?:령|률|적|원|규)|(?:건축|소비자|주택|민|전기|소방|관리)\s*법|약관|조례|규정|의무|과태료|벌금|허가"
+    r"|소송|분쟁|보증|무상|환불|보상|배상|책임|하자(?:예요|가\s*맞|입니다|로\s*보)|시공\s*불량"
+    r"|믿집(?:이|은|에서|의)|(?:이|우리|고객님)\s*집(?:은|이|의|에)"
+)
+# 일반론 말씨(근거 없이 둘 수 있는 원리 · 원인 후보)와 집에서 볼 점(…인지 확인해 보세요)
+GENERAL = re.compile(r"보통|흔히|대개|대부분|일반적으로|주로|편이에요|경우가\s*많|기도\s*해요")
+LOOK = re.compile(r"(?:있는지|없는지|는지|은지|인지)\s")
 
 
 class Item(BaseModel):
@@ -69,11 +90,19 @@ def blocked(text: str) -> bool:
     return bool(BLOCK.search(text) or (HAZARD.search(text) and CALM.search(text)))
 
 
+def strict(text: str) -> bool:
+    """근거 글 · 도구 결과로만 둘 문장: 앱 사실이나 위험한 일 낱말이 들었어요."""
+    return bool(STRICT.search(text) or HAZARD.search(text) or BLOCK.search(text))
+
+
 def plain(text: str) -> bool:
-    """뜻 검사를 못 했을 때 근거 번호 없이 둘 문장: 까닭 · 위험 · 약속이 없는 할 일 안내만."""
-    return bool(GUIDE.search(text) and TARGET.search(text)) and not (
-        blocked(text) or HAZARD.search(text) or BECAUSE.search(text)
-    )
+    """뜻 검사를 못 했을 때 근거 번호 없이 둘 문장: 까닭 · 위험 · 약속이 없는 할 일 안내 · 집에서 볼 점,
+    앱 사실이 없는 일반론."""
+    if blocked(text) or HAZARD.search(text) or BECAUSE.search(text):
+        return False
+    if GUIDE.search(text) and (TARGET.search(text) or LOOK.search(text)):
+        return True
+    return bool(GENERAL.search(text)) and not strict(text)
 
 
 async def judge(
