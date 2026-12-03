@@ -28,7 +28,28 @@ export const VISIT_SEND_SLOT = "app.visit.send";
 export type AiTurnIn = { client_key: string; text: string; chat_id?: string | null; context: { screen?: AiScreen | null; project_id?: string | null; ids?: string[] }; button?: AiButton | null };
 export type AiFaq = { id: string; question: string; sentences: string[]; tip: string; sources: AiSource[]; actions: string[] };
 export type AiThread = { chat_id: string; updated_at: string; preview: string };
-export type AiThreadDetail = { chat_id: string; rev: number; messages: { role: "user" | "assistant"; text: string; turn: number }[] };
+/** 저장된 대화 한 줄. notice_kind가 있으면 주요 일 알림 줄(답 줄 하나, 글 · 단추는 서버 코드가 정한 것) */
+export type AiMessage = { role: "user" | "assistant"; text: string; turn: number; notice_kind?: string | null; link?: string | null; action_label?: string | null; follow_prompt?: string | null; follow_button?: AiButton | null };
+export type AiNoticeMsg = AiMessage & { notice_kind: string };
+export type AiThreadDetail = { chat_id: string; rev: number; messages: AiMessage[] };
+
+/** 대화 줄 가운데 알림 줄만(턴 차례) */
+export function noticesOf(messages: AiMessage[]): AiNoticeMsg[] {
+  return messages.filter((m): m is AiNoticeMsg => !!m.notice_kind).sort((a, b) => a.turn - b.turn);
+}
+
+/** 새 알림 줄을 턴 차례로 끼워요(서버 차례와 같게). turnOf: 그 줄의 턴 · 답을 기다리는 질문은 Infinity · 모르면 -1.
+ *  noticeTurn: 이미 보인 알림 줄의 턴(아니면 null). 같은 알림은 두 번 넣지 않아요 */
+export function placeNotices<T>(items: T[], notices: AiNoticeMsg[], turnOf: (x: T) => number, noticeTurn: (x: T) => number | null, make: (n: AiNoticeMsg) => T): T[] {
+  const seen = new Set(items.map(noticeTurn).filter((t): t is number => t != null));
+  let out = items;
+  for (const n of notices) {
+    if (seen.has(n.turn)) continue;
+    const i = out.findIndex((x) => turnOf(x) > n.turn);
+    out = i < 0 ? [...out, make(n)] : [...out.slice(0, i), make(n), ...out.slice(i)];
+  }
+  return out;
+}
 
 /** 같은 질문을 두 번 눌러도 한 번만 저장되게(서버가 같은 키면 처음 답을 돌려줘요) */
 export function newClientKey(): string {

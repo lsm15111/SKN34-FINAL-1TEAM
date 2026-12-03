@@ -18,6 +18,8 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AiAnswer } from "@/components/ai/AiAnswer";
+import { AiNotice } from "@/components/ai/AiNotice";
+import { useLiveEvent } from "@/components/site/LiveProvider";
 import { vsPct } from "@/components/compare/text";
 import { RequoteButton } from "@/components/compare/RequoteButton";
 import { incChips, quoteFileHref, termText, vatText } from "@/components/compare/v3";
@@ -27,7 +29,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { APPLY_SLOT, askAi, newClientKey, VISIT_SEND_SLOT, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, newClientKey, noticesOf, placeNotices, VISIT_SEND_SLOT, type AiButton, type AiCard, type AiChoice, type AiNoticeMsg, type AiThreadDetail, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
 import type { ApiCompare, ApiFinalQuotes, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -253,7 +255,11 @@ export function ProjectFlow({ data }: { data: FlowData }) {
   // 재재와 나눈 말은 공정 탭마다 따로(탭을 바꿔도 남아요)
   /** to: 이 답으로 고른 보드 칸(폰에서 '플랜에서 보기' 링크) */
   /** past: 새로고침 전에 나눈 답 글(서버에 저장된 대화를 다시 읽은 것, #225) */
-  type Ask = { q: string; out?: AiTurnOut; err?: string; to?: number; past?: string; at?: string };
+  /** turn: 저장된 턴 · notice: 주요 일 알림 줄(물은 말 없이 한 줄, 서버 차례대로 끼워요) */
+  type Ask = { q: string; out?: AiTurnOut; err?: string; to?: number; past?: string; at?: string; turn?: number; key?: string; notice?: AiNoticeMsg };
+  const noticeAsk = (n: AiNoticeMsg): Ask => ({ q: "", notice: n, past: "", turn: n.turn, key: `n${n.turn}` });
+  /** 알림 줄을 끼울 자리: 저장된 턴, 답을 기다리는 질문은 맨 뒤, 저장되지 않은 것은 -1 */
+  const askTurn = (a: Ask) => a.turn ?? (a.out || a.err || a.past != null ? -1 : Infinity);
   const [asksBy, setAsksBy] = useState<Partial<Record<Tab, Ask[]>>>({});
   const asks = asksBy[chatKey] ?? [];
   const setAsks = (fn: (a: Ask[]) => Ask[]) => setAsksBy((m) => ({ ...m, [chatKey]: fn(m[chatKey] ?? []) }));
@@ -285,23 +291,25 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       if (list == null) { setRestoreFail(true); return; }
       const latest: Partial<Record<Tab, string>> = {};
       for (const c of [...list].sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
-        // 공정 표시가 없으면 이 공사 첫 공정(목공만 하는 공사의 대화가 없는 도배 탭으로 숨지 않게, #249 리뷰). 전체 탭 대화는 전체로
+        // 공정 표시가 없으면(다른 기기 · 알림 줄이 만든 대화) 지금 대화 자리: 공정이 둘 이상이면 전체, 하나면 그 공정
+        // (목공만 하는 공사의 대화가 없는 도배 탭으로 숨지 않게, #249 리뷰). 전체 탭 대화는 전체로
         const first: Trade = tradeKeys[0] ?? "dobae";
-        let t: Tab = first;
+        let t: Tab = multi ? "all" : first;
         try {
           const raw = window.localStorage.getItem(CHAT_TRADE_KEY(c.chat_id));
-          t = raw === "all" && multi ? "all" : fitTrade(raw, tradeKeys, first);
-        } catch { /* 기본 첫 공정 */ }
+          if (raw != null) t = raw === "all" && multi ? "all" : fitTrade(raw, tradeKeys, first);
+        } catch { /* 기본 자리 */ }
         if (!latest[t]) latest[t] = c.chat_id;
       }
       // 공정마다 따로 읽어요(한 공정이 실패해도 다른 공정 대화는 살아요)
       await Promise.all((Object.entries(latest) as [Tab, string][]).map(async ([t, id]) => {
         let past: Ask[] = [];
         try {
-          const d = await call<{ chat_id: string; messages: { role: "user" | "assistant"; text: string; turn: number }[] }>("GET", `/ai/threads/${enc(id)}`);
+          const d = await call<AiThreadDetail>("GET", `/ai/threads/${enc(id)}`);
           for (const m of [...d.messages].sort((a, b) => a.turn - b.turn)) {
-            if (m.role === "user") past.push({ q: m.text });
-            else if (past.length && past[past.length - 1].past == null) past[past.length - 1].past = m.text;
+            if (m.notice_kind) past.push(noticeAsk(m as AiNoticeMsg));
+            else if (m.role === "user") past.push({ q: m.text, turn: m.turn, key: `t${m.turn}` });
+            else if (past.length && past[past.length - 1].past == null && !past[past.length - 1].notice) past[past.length - 1].past = m.text;
           }
         } catch { past = []; /* 글은 못 읽어도 같은 대화에 이어 물어요 */ }
         if (off) return;
@@ -527,20 +535,55 @@ export function ProjectFlow({ data }: { data: FlowData }) {
     const t = q.trim().slice(0, 1000);
     if (!t || asking || !restored) return null; // 답을 기다리는 동안 · 이전 대화를 읽는 동안 새 질문을 막아요(답이 엇갈리지 않게 · 대화 하나로)
     if (fromInput) setText(""); // 입력칸에서 보낼 때만 비워요(질문 버튼은 글이 같아도 쓰던 글을 남겨요)
-    setAsks((a) => [...a, { q: t, at: clockNow() }]);
+    const key = newClientKey();
+    setAsks((a) => [...a, { q: t, at: clockNow(), key }]);
     turnStart.current = true;
     const from = chatKey; // 물은 탭(답이 올 때 지금 탭과 견줘요). 전체 탭 답은 보드를 바꾸지 않아요
     try {
-      const out = await askAi({ client_key: newClientKey(), text: t, chat_id: chatId, context: { screen: now <= 2 ? "vendors" : now <= 4 ? "quotes" : "plan", project_id: p.id, ids: [] }, button }); // 선택지의 길(route) · 칸 정보를 그대로 넘겨요
+      const out = await askAi({ client_key: key, text: t, chat_id: chatId, context: { screen: now <= 2 ? "vendors" : now <= 4 ? "quotes" : "plan", project_id: p.id, ids: [] }, button }); // 선택지의 길(route) · 칸 정보를 그대로 넘겨요
       if (out.chat_id) setChatId(out.chat_id);
       const to = linkBoard(t, out, activeRef.current === from && from !== "all");
-      setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, out, to } : x)));
+      // 그사이 알림 줄이 끼었어도 이 질문 줄에 답을 붙여요
+      setAsks((a) => a.map((x) => (x.key === key ? { ...x, out, to, turn: out.rev ? out.rev - 1 : undefined } : x)));
       if (button?.slot === APPLY_SLOT || button?.slot === VISIT_SEND_SLOT) startRefresh(() => router.refresh());
       return out;
     } catch (e) {
-      setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, err: errorText(e) } : x)));
+      setAsks((a) => a.map((x) => (x.key === key ? { ...x, err: errorText(e) } : x)));
       return null;
     }
+  }
+
+  // 재재 대화에 알림 줄이 생기면(ai_notice) 열린 대화를 조용히 다시 읽어 알림 줄만 끼워요(물은 말 · 답은 그대로).
+  // 이 화면 대화가 아직 없으면 그 대화를 이어요(지난 질문 · 답 뒤에 온 알림만). 이전 대화를 읽는 중이면 다 읽은 뒤에 읽어요
+  const pullLater = useRef<string | null>(null);
+  useLiveEvent("ai_notice", (e) => {
+    if (e.type !== "ai_notice" || noRestore || e.data.project_id !== p.id) return;
+    if (chatId && chatId !== e.data.chat_id) return;
+    if (!restored) { pullLater.current = e.data.chat_id; return; }
+    void pullNotices(e.data.chat_id);
+  });
+  useEffect(() => {
+    const id = pullLater.current;
+    if (!restored || !id) return;
+    pullLater.current = null;
+    if (!chatId || chatId === id) void pullNotices(id);
+    // 이전 대화를 다 읽었을 때 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored]);
+  async function pullNotices(id: string) {
+    const key = chatKey;
+    const adopt = !chatIds[key];
+    let ns: AiNoticeMsg[];
+    try {
+      const d = await call<AiThreadDetail>("GET", `/ai/threads/${enc(id)}`);
+      const said = Math.max(0, ...d.messages.filter((m) => !m.notice_kind).map((m) => m.turn));
+      ns = noticesOf(d.messages).filter((n) => !adopt || n.turn > said);
+    } catch {
+      return; // 못 읽어도 알림 종 · 다음에 열 때 보여요
+    }
+    if (!ns.length) return;
+    if (adopt) setChatId(id);
+    setAsksBy((m) => ({ ...m, [key]: placeNotices(m[key] ?? [], ns, askTurn, (a) => a.notice?.turn ?? null, noticeAsk) }));
   }
 
   const deal = schedule?.trades.find((t) => t.deal.trade === "dobae") ?? null;
@@ -1079,8 +1122,11 @@ export function ProjectFlow({ data }: { data: FlowData }) {
             })}
             {done.map((t, i) => <p key={`d${i}`} className={s.done} role="status">✓ {t}</p>)}
             {err ? <p className="mj-error" role="alert">{err}</p> : null}
-            {asks.map((a, i) => (
-              <div key={`a${i}`} className={s.msgs} style={{ padding: 0, minHeight: i === asks.length - 1 && a.past == null && turnRoom ? turnRoom : undefined, justifyContent: "flex-start" }}>
+            {asks.map((a, i) => a.notice ? (
+              <div key={a.key ?? `a${i}`} className={s.bot}><div className={s.face} /><div className={s.bubble}>
+                <AiNotice n={a.notice} onAsk={(q, b) => void ask(q, b ?? null)} busy={asking || !restored} /></div></div>
+            ) : (
+              <div key={a.key ?? `a${i}`} className={s.msgs} style={{ padding: 0, minHeight: i === asks.length - 1 && a.past == null && turnRoom ? turnRoom : undefined, justifyContent: "flex-start" }}>
                 {a.at ? <p className={s.timeLine}>{a.at}</p> : null}
                 <p className={s.me} ref={i === asks.length - 1 ? lastQ : undefined}>{a.q}</p>
                 <div className={s.bot}><div className={s.face}><Jaejae mouth={a.out ? "smile" : "flat"} /></div><div className={s.bubble}>

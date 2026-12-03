@@ -7,10 +7,12 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AsidePanel } from "@/components/site/AsideSlot";
+import { useLiveEvent } from "@/components/site/LiveProvider";
 import { Button } from "@/components/ui/Button";
 import { errorText } from "@/lib/backend/client";
-import { APPLY_SLOT, askAi, newClientKey, VISIT_SEND_SLOT, type AiButton, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, getAiThread, newClientKey, noticesOf, placeNotices, VISIT_SEND_SLOT, type AiButton, type AiNoticeMsg, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
 import { AiAnswer } from "./AiAnswer";
+import { AiNotice } from "./AiNotice";
 import s from "./ai.module.css";
 
 const NOTICE = "AI가 답해요. 금액 · 날짜는 믿집 계산을 그대로 보여 주고, 저장 · 확정은 하지 않아요.";
@@ -29,7 +31,10 @@ const PLACEHOLDER: Partial<Record<AiScreen, string>> = {
   standard: "이 견적서에 대해 물어보세요", visits: "일정에 대해 물어보세요", visit_request: "일정에 대해 물어보세요",
 };
 
-type Msg = { role: "user"; text: string } | { role: "ai"; out: AiTurnOut };
+/** turn: 저장된 턴(답을 기다리는 동안 Infinity, 저장되지 않았으면 -1). 알림 줄을 서버 차례대로 끼우는 데 써요 */
+type Msg = { role: "user"; key: string; text: string; turn: number } | { role: "ai"; key: string; out: AiTurnOut } | { role: "notice"; n: AiNoticeMsg };
+const turnOf = (m: Msg) => (m.role === "notice" ? m.n.turn : m.role === "user" ? m.turn : m.out.rev ? m.out.rev - 1 : -1);
+const answered = (m: Msg[], turn: number): Msg[] => m.map((x) => (x.role === "user" && x.turn === Infinity ? { ...x, turn } : x));
 
 function seenNotice(): boolean {
   try {
@@ -83,23 +88,46 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
     if (!t || busy) return null;
     setBusy(true);
     setError("");
-    setMsgs((m) => [...m, { role: "user", text: t }]);
+    const key = newClientKey();
+    setMsgs((m) => [...m, { role: "user", key, text: t, turn: Infinity }]);
     setText("");
     try {
       const out = await askAi({
-        client_key: newClientKey(), text: t, chat_id: chatId,
+        client_key: key, text: t, chat_id: chatId,
         context: { screen, project_id: projectId ?? null, ids: ids?.slice(0, 5) ?? [] }, button: button ?? null,
       });
       if (out.chat_id) setChatId(out.chat_id);
-      setMsgs((m) => [...m, { role: "ai", out }]);
+      setMsgs((m) => [...answered(m, out.rev ? out.rev - 1 : -1), { role: "ai", key, out }]);
       if (button?.slot === APPLY_SLOT || button?.slot === VISIT_SEND_SLOT) router.refresh();
       return out;
     } catch (e) {
+      setMsgs((m) => answered(m, -1));
       setError(errorText(e));
       return null;
     } finally {
       setBusy(false);
     }
+  }
+
+  // 이 공사 AI 대화에 알림 줄이 생기면(ai_notice) 열린 대화를 조용히 다시 읽어 알림 줄만 끼워요.
+  // 아직 대화가 없으면 그 대화를 이어요(지난 질문 · 답 뒤에 온 알림만 보여요)
+  useLiveEvent("ai_notice", (e) => {
+    if (e.type !== "ai_notice" || !projectId || e.data.project_id !== projectId) return;
+    if (chatId && chatId !== e.data.chat_id) return;
+    void pull(e.data.chat_id, !chatId);
+  });
+  async function pull(id: string, adopt: boolean) {
+    let ns: AiNoticeMsg[];
+    try {
+      const d = await getAiThread(id);
+      const said = Math.max(0, ...d.messages.filter((m) => !m.notice_kind).map((m) => m.turn));
+      ns = noticesOf(d.messages).filter((n) => !adopt || n.turn > said);
+    } catch {
+      return; // 못 읽어도 알림 종 · 다음에 열 때 보여요
+    }
+    if (!ns.length) return;
+    if (adopt) setChatId((c) => c ?? id);
+    setMsgs((m) => placeNotices(m, ns, turnOf, (x) => (x.role === "notice" ? x.n.turn : null), (n): Msg => ({ role: "notice", n })));
   }
 
   const chips = msgs.length ? [] : CHIPS[screen] ?? ["처음이라 순서를 알고 싶어요", "표준견적서는 업체 견적이에요?"];
@@ -131,11 +159,13 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
             <div><Button variant="secondary" size="sm" onClick={closeNotice}>알겠어요</Button></div>
           </div>
         ) : null}
-        {msgs.map((m, i) =>
+        {msgs.map((m) =>
           m.role === "user" ? (
-            <p key={i} className={s.user}>{m.text}</p>
+            <p key={m.key} className={s.user}>{m.text}</p>
+          ) : m.role === "notice" ? (
+            <AiNotice key={`n${m.n.turn}`} n={m.n} onAsk={(q, b) => void send(q, b)} busy={busy} />
           ) : (
-            <AiAnswer key={i} answer={m.out.answer} projectId={projectId} onPick={(q, b) => send(q, b)} />
+            <AiAnswer key={`a${m.key}`} answer={m.out.answer} projectId={projectId} onPick={(q, b) => send(q, b)} />
           ),
         )}
       </div>

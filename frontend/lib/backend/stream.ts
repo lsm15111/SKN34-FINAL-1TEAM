@@ -1,6 +1,7 @@
 // 실시간 한 줄기(dev-02 · api.md 8장 · security-04). 탭마다 EventSource('/api/stream') 하나만 열고,
 // 듣는 곳(LiveProvider의 머리 알림 수 · 채팅 · 실측 일정 · 공사 화면)에 이벤트를 나눠 줘요. 브라우저에서만 불러요.
-// - 쓰기는 늘 REST POST예요. 줄기에는 id만 와요(msg · read {thread_id, seq} · notif {unread} · state {kind, project_id, id} · resync).
+// - 쓰기는 늘 REST POST예요. 줄기에는 id만 와요(msg · read {thread_id, seq} · notif {unread} · state {kind, project_id, id} · resync ·
+//   ai_notice {chat_id, project_id, kind}).
 //   화면은 받은 id로 REST를 다시 읽어 맞춰요(원본은 DB).
 // - 다시 잇기: 연결이 끊기면 브라우저가 Last-Event-ID를 붙여 스스로 다시 이어요(서버 retry: 5000) → 놓친 것은 서버가 그 뒤부터 보내요.
 //   서버가 200이 아니게 답하면(401 로그인 없음 · 429 연결 5개 넘음 · 5xx) 브라우저는 멈춰요. 그때는 여기서 5 · 10 · 30 · 60초 뒤 새로 열고,
@@ -12,7 +13,7 @@ import type { LiveEvent, LiveSource, LiveType } from "@/components/site/LiveProv
 import { MOCK_V3B } from "@/lib/mock/v3b/mode";
 
 const PATH = "/api/stream";
-const TYPES: LiveType[] = ["ready", "msg", "read", "notif", "state", "resync"];
+const TYPES: LiveType[] = ["ready", "msg", "read", "notif", "state", "resync", "ai_notice"];
 const DELAYS = [5_000, 10_000, 30_000, 60_000];
 
 type Emit = (e: LiveEvent) => void;

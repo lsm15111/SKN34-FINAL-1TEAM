@@ -13,7 +13,9 @@ export type LiveEvent =
   | { type: "msg" | "read"; id?: string; data: { thread_id: string; seq: number } }
   | { type: "notif"; id?: string; data: { unread: number } }
   | { type: "state"; id?: string; data: { kind: "visit" | "deal" | "quote" | "extra" | "review" | "vendor_app"; project_id: string | null; id: string } }
-  | { type: "resync"; id?: string; data: Record<string, never> };
+  | { type: "resync"; id?: string; data: Record<string, never> }
+  /** 그 공사 AI 대화에 알림 줄이 생겼어요(열린 대화면 다시 읽어요) */
+  | { type: "ai_notice"; id?: string; data: { chat_id: string; project_id: string; kind: string } };
 export type LiveType = LiveEvent["type"];
 /** 줄기를 열고 닫는 함수(B2b lib/backend/stream.ts의 openStream) */
 export type LiveSource = (emit: (e: LiveEvent) => void) => () => void;
