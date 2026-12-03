@@ -55,12 +55,15 @@ def vf(trade="floor", *, vendors=(SAE, HONG, BUK), picks=(SAE, HONG, BUK), left=
 
 def loader(table: dict):
     asked: list[str] = []
+    sorts: list[str] = []
 
-    async def load(trade: str):
+    async def load(trade: str, sort: str = "estimate"):
         asked.append(trade)
+        sorts.append(sort)
         return table.get(trade)
 
     load.asked = asked  # type: ignore[attr-defined]
+    load.sorts = sorts  # type: ignore[attr-defined]
     return load
 
 
@@ -80,7 +83,7 @@ def test_pick_follows_the_calc_order_and_asks_before_shortlisting():
     card = part.cards[0]
     assert (card.kind, card.trade) == ("vendor_pick", "floor")
     assert [x.name for x in card.vendors] == ["새결마루", "홍제마루공방", "북가좌바닥"]
-    assert card.choices[0].action == "vendors" and card.choices[0].trade == "floor"
+    assert card.choices[-1].action == "vendors" and card.choices[-1].trade == "floor"
     ko = BY_CODE["floor"].ko
     said = lines(part)
     assert said[0] == templates.APP["pick"].format(ko=ko, labels=" · ".join(LABELS))
@@ -124,6 +127,101 @@ def test_which_trade_is_asked_back_with_buttons_that_skip_the_gate():
     assert asked == [] and lines(part) == [templates.APP["which_pick"]]
     got = [(c.trade, c.route, c.slot) for c in part.cards[0].choices]
     assert got == [("dobae", "guide", "app.pick_vendors"), ("floor", "guide", "app.pick_vendors")]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("리뷰 많은 도배 업체 찾아줘", "reviews"),
+        ("후기 순으로 보여 줘", "reviews"),
+        ("별점 높은 곳", "rating"),
+        ("평 좋은 업체 알려 줘", "rating"),
+        ("일정 빠른 바닥 업체 추천해줘", "reply"),
+        ("답이 빠른 곳", "reply"),
+        ("빨리 해 주는 업체 있어요?", "reply"),
+        ("제일 싼 업체", "estimate"),
+        ("도배 업체 보여 줘", "estimate"),
+    ],
+)
+def test_order_is_read_from_set_words(text, want):
+    assert apps.sort_of(text) == want
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("강남구 도배 업체", "강남구"),
+        ("노원 쪽 업체 보여 줘", "노원구"),
+        ("성남시 근처 업체", "성남시"),
+        ("고양이 키우는 집 업체", ""),  # '고양'만 있고 쪽 · 근처가 없으면 지역이 아니에요
+        ("업체 보여 줘", ""),
+    ],
+)
+def test_area_is_a_known_district_name(text, want):
+    assert apps.area_of(text) == want
+
+
+def test_button_value_keeps_only_set_orders_and_areas():
+    value = apps.App("vendors", sort="reply", area="노원구").value()
+    assert apps.from_button("vendors", "dobae", value) == apps.App(
+        "vendors", ("dobae",), "reply", "노원구"
+    )
+    bad = apps.from_button("vendors", None, "drop table|어디든구")
+    assert bad == apps.App("vendors", (), "estimate", "")
+    assert apps.from_button("pick_vendors", "floor", None) == apps.App("pick_vendors", ("floor",))
+
+
+def _near(name: str, sgg: str, reviews: int, reply: int | None = None) -> VendorFact:
+    return v(name, 3_000_000, True, True, True).model_copy(
+        update={"sgg": sgg, "review_count": reviews, "reply_hours": reply}
+    )
+
+
+NEAR = (_near("노원마루", "노원구", 30, 2), _near("도봉마루", "도봉구", 12, 20))
+
+
+def test_list_in_the_asked_order_has_a_detail_button_per_vendor():
+    table = {"floor": vf(vendors=NEAR).model_copy(update={"sort": "reviews", "area": "노원구"})}
+    load = loader(table)
+    part = asyncio.run(apps.answer([apps.App("vendors", sort="reviews")], FLOOR, load))
+    assert load.sorts == ["reviews"]
+    ko = BY_CODE["floor"].ko
+    assert lines(part) == [templates.APP["list_by"].format(ko=ko, order="리뷰 많은 순")]
+    card = part.cards[0]
+    assert card.title == f"{ko} 업체 · 리뷰 많은 순"
+    *details, every = card.choices
+    assert [(c.action, c.trade, c.value) for c in details] == [
+        ("vendor", "floor", str(x.vendor_id)) for x in NEAR
+    ]
+    assert [c.text for c in details] == [templates.APP_DETAIL.format(name=x.name) for x in NEAR]
+    assert every.action == "vendors"
+
+
+def test_list_keeps_only_the_asked_area_or_says_none_is_there():
+    table = {"floor": vf(vendors=NEAR).model_copy(update={"area": "노원구"})}
+    part = asyncio.run(apps.answer([apps.App("vendors", area="도봉구")], FLOOR, loader(table)))
+    assert [x.name for x in part.cards[0].vendors] == ["도봉마루"]
+    part = asyncio.run(apps.answer([apps.App("vendors", area="강남구")], FLOOR, loader(table)))
+    assert lines(part)[0] == templates.APP["area_none"].format(area="강남구", here="노원구")
+    assert [x.name for x in part.cards[0].vendors] == ["노원마루", "도봉마루"]
+
+
+def test_reply_order_says_it_is_not_the_start_date():
+    table = {"floor": vf(vendors=NEAR).model_copy(update={"sort": "reply"})}
+    part = asyncio.run(apps.answer([apps.App("vendors", sort="reply")], FLOOR, loader(table)))
+    assert lines(part)[-1] == templates.APP["reply_note"]
+
+
+def test_pick_keeps_the_calc_order_whatever_order_was_asked():
+    load = loader({"floor": vf()})
+    asyncio.run(apps.answer([apps.App("pick_vendors", sort="reviews")], FLOOR, load))
+    assert load.sorts == ["estimate"]
+
+
+def test_which_trade_buttons_carry_the_order_and_area():
+    app = apps.App("vendors", sort="reply", area="노원구")
+    part = asyncio.run(apps.answer([app], BOTH, loader({})))
+    assert {c.value for c in part.cards[0].choices} == {"reply|노원구"}
 
 
 def test_trade_not_in_the_project_or_no_project_or_failed_read():

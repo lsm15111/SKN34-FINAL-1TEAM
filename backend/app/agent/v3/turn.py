@@ -472,7 +472,7 @@ async def run_turn(
     until = asyncio.get_running_loop().time() + TURN_SECONDS
     masked = check.mask(text or "").strip()[:TEXT_MAX]
     if button is not None and button.slot in apps.BY_SLOT:  # 앱 일 단추는 관문 · 문맥 해석 없이
-        found = (apps.App(apps.BY_SLOT[button.slot], (button.trade,) if button.trade else ()),)
+        found = (apps.from_button(apps.BY_SLOT[button.slot], button.trade, button.value),)
         g = GateResult(route="guide", confidence=None, source="button")
         return await _app_turn(found, g, ctx, facts, load_vendors, memo)
     customer = masked  # 문맥 해석이 풀어 쓰기 전의 고객 말
@@ -637,7 +637,11 @@ async def run_turn(
             part.cards.append(UiCard(kind="choices", title="궁금한 것", choices=g.candidates))
     elif g.route == "multi":
         if ctx.mode == "llm":
-            done = await dispatch.run(task, kb, tasks, until=until)
+            lent = apps.LOOKUP.set(load_vendors)  # 공종 담당의 업체 찾기 도구가 쓴다
+            try:
+                done = await dispatch.run(task, kb, tasks, until=until)
+            finally:
+                apps.LOOKUP.reset(lent)
             part, names, failed_parts, looped = done.part, done.names, done.failed, done.looped
         else:
             part, names, failed_parts = orchestrator.run(task, kb, tasks=tasks)
@@ -656,9 +660,11 @@ async def run_turn(
     if ctx.mode == "llm" and loop:
         # 공종 판단 루프(agent_loop). 실패하면 규칙 흐름 답 그대로(다시 쓰기 안 함)
         token = agent_loop.UNTIL.set(until)
+        lent = apps.LOOKUP.set(load_vendors)
         try:
             new = await sp.run_llm(task, kb, part)
         finally:
+            apps.LOOKUP.reset(lent)
             agent_loop.UNTIL.reset(token)
         if new is not None:
             part = new
@@ -684,12 +690,19 @@ async def run_turn(
         if looped:
             prompts = [agent_loop.VERSION, agent_verify.VERSION, *prompts]
             leak = "\n".join([*(agent_loop.system(c) for c in dict.fromkeys(looped)), leak])
-    if read is not None and read.apps:  # 담당 답 뒤에 앱 일 답(다시 쓰지 않는다)
-        extra = await apps.answer(read.apps, facts, load_vendors)
+    # 담당이 업체 찾기 도구로 그 공정 업체 카드를 붙였으면 업체 목록은 한 번만
+    shown = {c.trade for c in part.cards if c.kind == "vendors"}
+    more = tuple(
+        a
+        for a in (read.apps if read is not None else ())
+        if not (a.kind == "vendors" and shown and set(a.trades or shown) <= shown)
+    )
+    if more:  # 담당 답 뒤에 앱 일 답(다시 쓰지 않는다)
+        extra = await apps.answer(more, facts, load_vendors)
         part.sections += extra.sections
         part.cards += extra.cards
         part.dropped += extra.dropped
-        names = [*names, *(f"app:{a.kind}" for a in read.apps)]
+        names = [*names, *(f"app:{a.kind}" for a in more)]
     ans = AgentAnswer(
         sections=part.sections, calc=part.calc, cards=part.cards, ask=part.ask,
         unknown=part.unknown, suggest=part.suggest[:3],

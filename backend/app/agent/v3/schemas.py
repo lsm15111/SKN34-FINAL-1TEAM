@@ -37,6 +37,8 @@ Stage = Literal["info", "standard", "vendors", "visit", "after_visit", "construc
 LineState = Literal["included", "bundled", "separate", "optional", "after_visit", "excluded"]
 SectionSource = Literal["card", "extract", "llm", "template", "calc"]
 Mode = Literal["free", "llm"]
+# 업체 차례: 가견적 낮은 순 · 리뷰 많은 순 · 별점 높은 순 · 실측 요청에 답이 빠른 순
+VendorSort = Literal["estimate", "reviews", "rating", "reply"]
 
 TEXT_MAX = 1000  # 질문 길이 (agents.md 8절)
 
@@ -169,17 +171,23 @@ class VendorFact(BaseModel):
     estimate_total: int | None = None  # 업체가 확인한 단가로 낸 가견적(부가세 포함)
     checks: list[VendorCheckFact] = []
     shortlisted: bool = False
+    sgg: str = ""  # 업체가 있는 구
+    done_count: int = 0  # 믿집에서 끝낸 공사 수
+    # 실측 요청에 답하기까지 걸린 시간 가운데 값(답한 적 없으면 비움)
+    reply_hours: int | None = None
 
 
 class VendorFacts(BaseModel):
     """한 공정의 업체. 골라 줄 차례는 계산 엔진 vendor_score.pick(맞춘 기준 수 → 가견적)."""
 
     trade: TradeCode
-    vendors: list[VendorFact] = []  # 담은 곳 먼저, 그다음 가견적 낮은 곳(담을 수 있는 곳만)
+    vendors: list[VendorFact] = []  # sort 차례(가견적 차례면 담은 곳 먼저), 담을 수 있는 곳만
     picks: list[VendorFact] = []  # 골라 줄 곳(남은 자리만큼)
     labels: list[str] = []  # 그 공정에서 보는 기준 3가지
     why: str | None = None
     left: int = 0  # 더 담을 수 있는 자리
+    sort: VendorSort = "estimate"
+    area: str = ""  # 이 집 구
 
 
 class ProjectFacts(BaseModel):
@@ -209,7 +217,8 @@ class Choice(BaseModel):
     trade: TradeCode | None = None
     slot: str | None = None
     value: str | None = None
-    action: str | None = None  # 화면 이동: standard · plan · vendors · visits_new · start · login
+    # 화면 이동: standard · plan · vendors · visits_new · start · login · vendor(업체 자세히, value=업체 id)
+    action: str | None = None
 
 
 class GateResult(BaseModel):

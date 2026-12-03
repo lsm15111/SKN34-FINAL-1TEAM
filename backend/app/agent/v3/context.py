@@ -20,7 +20,7 @@ from app.agent import llm
 from app.agent.schemas import Turn
 from app.agent.v3 import check, policy
 from app.agent.v3.apps import KINDS as APP_KINDS
-from app.agent.v3.apps import App
+from app.agent.v3.apps import App, area_of, sort_of
 from app.agent.v3.gate import NEED_PROJECT, parts_of
 from app.agent.v3.llm_mode import _data as data_text
 from app.agent.v3.schemas import TEXT_MAX, GateResult, PolicyFlag, Route, View
@@ -240,7 +240,12 @@ async def read(
             confidence=None, source="waiting",
         )  # fmt: skip
         return Read(option_of(waiting, text), g, brief=brief)
-    apps = tuple(App(a.route, tuple(a.trades)) for a in out.asks if a.route in APP_KINDS)
+    # 업체 차례 · 지역은 고객 말에서 정해 둔 꼴로만 읽는다
+    apps = tuple(
+        App(a.route, tuple(a.trades), sort=sort_of(text), area=area_of(text))
+        for a in out.asks
+        if a.route in APP_KINDS
+    )
     rest = [a for a in out.asks if a.route not in APP_KINDS]
     if apps and all(a.route in ("ask_back", "do_for_me") for a in rest):
         cant = "safety" not in flags and any(a.route == "do_for_me" for a in rest)

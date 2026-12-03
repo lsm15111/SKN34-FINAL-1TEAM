@@ -487,3 +487,36 @@ def test_pick_button_answers_with_vendors_the_calc_engine_picked(api):
     assert card["vendors"][0]["checks"][0]["key"] == "estimate"
     got = api.get(f"/projects/{pid}/vendors", params={"trade": "dobae"}).json()
     assert got["shortlist"] == {"count": 0, "left": 3}  # AI는 담지 않아요
+
+
+def test_list_button_reads_the_asked_order_and_links_each_vendor(api, monkeypatch):
+    """업체 목록 단추(리뷰 많은 순): 서버가 그 차례로 읽고 업체마다 상세 화면 단추를 붙인다."""
+    from decimal import Decimal
+
+    from app.vendor.schemas import RatingOut
+    from app.visit import service as visit_service
+    from tests.test_v3_visit_kit import customer, vendor
+
+    few = vendor(api, "maru@mitjip.test", "마루와벽")
+    many = vendor(api, "gyeol@mitjip.test", "결도배")
+    _, pid = customer(api)
+    counts = {uuid.UUID(few): 1, uuid.UUID(many): 9}
+
+    async def rating_of(s, ids):
+        return {
+            i: RatingOut(avg=Decimal("4.5"), count=counts.get(i, 0), done_count=0, tags={})
+            for i in ids
+        }
+
+    monkeypatch.setattr(visit_service, "rating_of", rating_of)
+    button = {"route": "guide", "trade": "dobae", "slot": "app.vendors", "value": "reviews|"}
+    out = done(
+        ask(api, "도배 업체", context={"screen": "vendors", "project_id": pid}, button=button)
+    )
+    card = next(c for c in out["answer"]["cards"] if c["kind"] == "vendors")
+    assert card["title"] == "도배 업체 · 리뷰 많은 순"
+    assert [v["vendor_id"] for v in card["vendors"]] == [many, few]
+    links = [(c["value"], c["trade"]) for c in card["choices"] if c["action"] == "vendor"]
+    assert links == [(many, "dobae"), (few, "dobae")]
+    got = api.get(f"/projects/{pid}/vendors", params={"trade": "dobae"}).json()
+    assert got["shortlist"]["count"] == 0

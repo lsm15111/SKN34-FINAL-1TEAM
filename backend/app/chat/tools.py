@@ -125,30 +125,36 @@ async def _estimates(s: AsyncSession, user: User, project_id: uuid.UUID) -> list
 
 
 async def vendor_facts(
-    s: AsyncSession, user: User, project_id: uuid.UUID, trade: str
+    s: AsyncSession, user: User, project_id: uuid.UUID, trade: str, sort: str = "estimate"
 ) -> VendorFacts | None:
-    """한 공정의 업체(업체 목록 API 값 그대로)와 골라 줄 곳(계산 엔진 vendor_score.pick, 남은 자리만큼)."""
+    """한 공정의 업체(업체 목록 API 값 그대로)와 골라 줄 곳(계산 엔진 vendor_score.pick, 남은 자리만큼).
+
+    sort는 업체 목록 화면의 차례(visit.service.SORTS). 가견적 차례만 화면처럼 담은 곳을 먼저 둔다."""
     from app.calc import vendor_score
     from app.visit import service as visit_service
 
+    if sort not in visit_service.SORTS:
+        return None
     try:
         lst = await visit_service.vendors_for(s, user, project_id, trade)
     except AppError:
         return None
     cards = [*lst.local, *lst.nearby]
-    # 화면 업체 카드와 같은 차례: 담은 곳 먼저, 그다음 가견적 낮은 순(가까운 곳 · 주변 함께)
-    shown = visit_service.sort_cards(
-        [c for c in cards if c.state == "ok" or c.shortlisted], "estimate"
-    )
+    # 가까운 곳 · 주변 함께 같은 차례로
+    shown = visit_service.sort_cards([c for c in cards if c.state == "ok" or c.shortlisted], sort)
+    if sort == "estimate":
+        shown = sorted(shown, key=lambda c: not c.shortlisted)
     left = lst.shortlist.left if lst.shortlist else 0
     picks = vendor_score.pick(trade, cards, n=min(vendor_score.PICK, left))
     return VendorFacts(
         trade=trade,
-        vendors=[_vendor(c) for c in sorted(shown, key=lambda c: not c.shortlisted)],
+        vendors=[_vendor(c) for c in shown],
         picks=[_vendor(x.card) for x in picks],
         labels=[x.label for x in lst.checklist.items] if lst.checklist else [],
         why=lst.checklist.why if lst.checklist else None,
         left=left,
+        sort=sort,
+        area=lst.area_name or "",
     )
 
 
@@ -161,6 +167,9 @@ def _vendor(c) -> VendorFact:
         estimate_total=c.estimate_total,
         checks=[VendorCheckFact(key=x.key, label=x.label, ok=x.ok) for x in c.checks],
         shortlisted=c.shortlisted,
+        sgg=c.sgg,
+        done_count=c.done_count,
+        reply_hours=c.reply_hours,
     )
 
 

@@ -5,6 +5,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { CalcBox, type CalcLine } from "@/components/ui/CalcBox";
+import { replyText } from "@/components/vendors/v3text";
 import { md, won } from "@/lib/format";
 import type { AiAnswer as Answer, AiButton, AiCalc, AiCard, AiChoice, AiTable, AiVendor } from "@/lib/api/chat";
 import s from "./ai.module.css";
@@ -15,8 +16,13 @@ export const AiActionContext = createContext<((action: string, choice?: AiChoice
 /** 업체 카드처럼 화면이 지금 값으로 그릴 카드는 그 화면이 그려요(undefined면 여기 모양으로) */
 export const AiCardContext = createContext<((card: AiCard) => ReactNode | undefined) | null>(null);
 
-const ACTION_PATH: Record<string, (id?: string) => string> = {
+const ACTION_PATH: Record<string, (id?: string, c?: AiChoice) => string> = {
   start: () => "/start",
+  // 업체 자세히: value는 업체 id, trade는 그 공정
+  vendor: (id, c) =>
+    id && c?.value
+      ? `/projects/${id}/vendors/${encodeURIComponent(c.value)}${c.trade ? `?trade=${encodeURIComponent(c.trade)}` : ""}`
+      : "/start",
   login: () => "/login",
   standard: (id) => (id ? `/projects/${id}/standard` : "/start/standard"),
   plan: (id) => (id ? `/projects/${id}/plan` : "/start"),
@@ -50,7 +56,7 @@ function Choices({ choices, projectId, onPick }: { choices: AiChoice[]; projectI
           return <Button key={i} variant="secondary" size="sm" onClick={() => onAction(c, false)}>{c.text}</Button>;
         }
         if (c.action && ACTION_PATH[c.action]) {
-          return <Button key={i} variant="secondary" size="sm" href={ACTION_PATH[c.action](projectId)}>{c.text}</Button>;
+          return <Button key={i} variant="secondary" size="sm" href={ACTION_PATH[c.action](projectId, c)}>{c.text}</Button>;
         }
         return (
           <Button key={i} variant="weak" size="sm" onClick={() => onPick?.(c.text, c.route ? { route: c.route, trade: c.trade, slot: c.slot, value: c.value } : undefined)}>
@@ -109,7 +115,7 @@ function Vendors({ card, projectId, onPick }: { card: AiCard; projectId?: string
       {rows.map((v) => (
         <div key={v.vendor_id} className={s.compareRow}>
           <p className={s.compareName}>{v.name}{v.shortlisted ? <span className={s.mute}> · 담음</span> : null}</p>
-          <p className={s.vendorMeta}>{v.rating ? `★ ${v.rating} · ` : ""}리뷰 {v.review_count}</p>
+          <p className={s.vendorMeta}>{v.rating ? `★ ${v.rating} · ` : ""}리뷰 {v.review_count}{replyText(v.reply_hours) ? ` · ${replyText(v.reply_hours)}` : ""}</p>
           {v.checks.length ? <p className={s.vendorMeta}>{v.checks.map((x) => `${x.ok ? "✓" : "–"} ${x.label}`).join("  ")}</p> : null}
           <p>{v.estimate_total != null ? <><span className={s.mute}>가견적</span><b className="mj-num">{won(v.estimate_total)}</b></> : <span className={s.mute}>실측 뒤 금액</span>}</p>
         </div>

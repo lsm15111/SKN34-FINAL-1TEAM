@@ -451,6 +451,23 @@ def test_app_asks_go_to_the_app_and_not_to_do_for_me(reads):
     assert (r.gate.route, r.gate.trades) == ("trade", ["floor"])
 
 
+@pytest.mark.parametrize(
+    ("text", "sort", "area"),
+    [
+        ("리뷰 많은 도배 업체 찾아줘", "reviews", ""),
+        ("일정 빠른 바닥 업체 추천해줘", "reply", ""),
+        ("노원 쪽 별점 좋은 도배 업체 보여 줘", "rating", "노원구"),
+        ("강남구에서 싼 도배 업체", "estimate", "강남구"),
+    ],
+)
+def test_vendor_order_and_area_come_from_the_customer_words(reads, text, sort, area):
+    from app.agent.v3.apps import App
+
+    # 차례 · 지역은 작은 모델 해석이 아니라 고객 말에서 정해 둔 꼴로만 읽어요
+    r = reads(out("new", "", ("vendors", ["dobae"])), text=text)
+    assert r.apps == (App("vendors", ("dobae",), sort, area),)
+
+
 @pytest.mark.parametrize("kind", list(templates.SOCIAL))
 def test_turn_answers_social_words_without_more_calls(no_llm, monkeypatch, kind):
     monkeypatch.setattr(settings, "agent_context", True)

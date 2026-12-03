@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import logging
 import re
@@ -42,7 +43,7 @@ from app.agent.v3.trades import BY_CODE
 from app.knowledge import bm25
 
 log = logging.getLogger(__name__)
-VERSION = "trade_agent_v6"
+VERSION = "trade_agent_v7"
 PROMPT = Path(__file__).with_name("prompts") / f"{VERSION}.md"
 MAX_TOOL_ROUNDS = 4
 MAX_CALLS = 6
@@ -202,10 +203,12 @@ def ground(
     judged: dict[str, agent_verify.Verdict] | None = None,
     shown: list[str] | None = None,
     notes: str = "",
+    tools: str = "",
 ) -> tuple[Section | None, list[str], list[str]]:
     """범위 밖 문장은 정해 둔 글로, 근거와 안 맞는 번호 · 문장은 빼요. 남은 문장이 없으면 None.
 
-    정해 둔 글은 고객이 그 일을 물었을 때만 넣고, 묻지 않았는데 나온 범위 밖 문장은 빼기만 해요."""
+    정해 둔 글은 고객이 그 일을 물었을 때만 넣고, 묻지 않았는데 나온 범위 밖 문장은 빼기만 해요.
+    tools는 도구 결과 글(공사 정보 · 계산 · 업체 목록). 판정이 '근거에 있음'이면 거기와 겹쳐도 받아요."""
     out: list[Sentence] = []
     dropped: list[str] = []
     removed: list[str] = []  # 빠진 문장(평가 기록용, 답 · 로그에는 남기지 않음)
@@ -226,13 +229,15 @@ def ground(
         if not good and refs and grounded(x.text, refs, kb, question, cards):
             good = refs  # 근거 둘을 합쳐 한 문장으로 쓴 경우
         v = judged.get(x.text) if judged is not None else None
-        if v == "supported":  # 근거 번호를 잘못 달았어도 보인 글 하나나 고지와는 겹쳐야 해요
+        # 근거 번호를 잘못 달았어도 보인 글 하나나 고지 · 도구 결과와는 겹쳐야 해요
+        if v == "supported":
             near = [
                 r for r in shown or refs if overlap(x.text, [r], kb, cards=cards) >= OVERLAP_LOW
             ]
-            said = overlap(x.text, [], kb, notes) >= OVERLAP_LOW or agent_verify.NOT.search(x.text)
+            seen = " ".join(t for t in (notes, tools) if t)
+            said = overlap(x.text, [], kb, seen) >= OVERLAP_LOW or agent_verify.NOT.search(x.text)
             risky = agent_verify.blocked(x.text) and not good
-            keep = bool(near or (notes and said)) and not risky
+            keep = bool(near or (seen and said)) and not risky
             cites = good or [r for r in refs if r in near]
         elif v == "no_claim":
             keep, cites = not agent_verify.blocked(x.text), []
@@ -335,8 +340,9 @@ def build(
         removed += [x.text for x in sents if check.mask(x.text).strip() not in left]
     if kept is not None:
         kept, more, gone = ground(
-            kept, kb, scope, task.search_text, cards, judged, [*hits, *cards], " ".join(notes)
-        )
+            kept, kb, scope, task.search_text, cards, judged, [*hits, *cards], " ".join(notes),
+            " ".join(tool_text),
+        )  # fmt: skip
         dropped += more
         if removed is not None:
             removed += gone
@@ -372,7 +378,8 @@ def build(
     tail = [templates.section(notes, route="trade", trade=code)] if notes else []  # 제목 없이
     part.sections = [*tail, *body] if notes_first else [*body, *tail]
     part.calc = boxes
-    part.cards = [c for c in free.cards if c.kind == "next_step"]
+    # 도구가 남긴 화면 카드(업체 카드) 먼저, 그다음 규칙 흐름의 다음 할 일
+    part.cards = [*getattr(st, "ui", []), *(c for c in free.cards if c.kind == "next_step")]
     part.suggest = list(free.suggest)  # 규칙 흐름이 고른 추천 질문 칩은 그대로
     part.used_cards = tags
     part.used_chunks = cited
@@ -448,6 +455,9 @@ async def run(task: Task, kb: KB, free: Part, box: Toolbox) -> Result:
                 else:
                     try:
                         out = box.call(c["name"], c.get("arguments"), task, kb, st)
+                        if inspect.isawaitable(out):  # DB를 읽는 도구(업체 찾기)
+                            async with asyncio.timeout_at(deadline):
+                                out = await out
                     except Exception as e:  # noqa: BLE001 - 도구 오류는 오류 글로 돌려주고 루프를 이어 가요
                         log.warning("판단 루프 도구 오류: %s", type(e).__name__)
                         out = None

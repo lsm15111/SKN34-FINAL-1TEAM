@@ -259,11 +259,11 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
         except SQLAlchemyError:
             return ()
 
-    async def load_vendors(trade: str):
-        # 업체 목록 · 골라 주기를 물을 때만 짧은 세션으로 읽는다(남의 공사는 위에서 404)
+    async def load_vendors(trade: str, sort: str = "estimate"):
+        # 업체 목록 · 골라 주기 · 업체 찾기 도구가 부를 때만 짧은 세션으로 읽는다(남의 공사는 위에서 404)
         try:
             async with SessionLocal() as s:
-                return await tools.vendor_facts(s, user, body.context.project_id, trade)
+                return await tools.vendor_facts(s, user, body.context.project_id, trade, sort)
         except SQLAlchemyError:
             return None
 
