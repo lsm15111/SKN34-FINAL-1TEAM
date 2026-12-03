@@ -17,7 +17,7 @@
 /* 공종 줄 표 */
 .trade { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .trade + .trade { padding-top: 12px; border-top: 1px solid var(--mj-line-soft); }
-.tradeHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; /* 11/29 점검: 합계도 줄 금액과 같은 오른쪽 열(줄바꿈 안 함) */ margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
+.tradeHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; /* 합계도 줄 금액과 같은 오른쪽 열(줄바꿈 안 함) */ margin: 0; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); color: var(--mj-text); }
 .tradeHead small { display: block; margin-top: 2px; font-size: var(--mj-type-caption); font-weight: var(--mj-weight-regular); color: var(--mj-text-mute); }
 .tradeHead b { flex: none; white-space: nowrap; }
 .tradeHead > span { min-width: 0; }

@@ -23,7 +23,7 @@ export function PageHead({ title, crumbs, desc, badge, action, phoneTitle = fals
   /** 폰에서도 제목을 보여요(머리가 로고형일 때) */
   phoneTitle?: boolean;
 }) {
-  // 11/29 점검: 경로가 한 칸이고 제목과 같으면 같은 말이 두 번 보여서 경로를 그리지 않아요
+  // 경로가 한 칸이고 제목과 같으면 같은 말이 두 번 보여서 경로를 그리지 않아요
   const showCrumbs = !!crumbs?.length && !(crumbs.length === 1 && crumbs[0].label === title);
   return (
     <div className={s.head}>

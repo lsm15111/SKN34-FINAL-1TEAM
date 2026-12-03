@@ -69,7 +69,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ b
               <p className={s.note}>1분이면 나와요</p>
             </div>
           </section>
-          {/* 11/29 점검: 진행 중 공사가 있으면 견본 금액 대신 내 표준견적서로 가는 칸(견본 숫자와 내 금액이 나란히 헷갈려요) */}
+          {/* 진행 중 공사가 있으면 견본 금액 대신 내 표준견적서로 가는 칸(견본 숫자와 내 금액이 나란히 헷갈려요) */}
           <section className={s.group} aria-labelledby="mine-t">
               <p className={s.eb}>내 표준견적서</p>
               <h2 id="mine-t" className={s.mineT}>{ongoing.name}</h2>

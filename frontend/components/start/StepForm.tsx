@@ -240,7 +240,7 @@ export function StepForm({ regions, today, mode, projectId, initial, mock, crumb
               {unit === "m2" && pyText ? <p className={s.mute}>약 <b className="mj-num">{pyText}평</b>이에요</p> : null}
             </Row>
             <Row label="공사할 때 집" help={<Tip label="공사할 때 집" terms={[]} note="빈 집: 짐이 없어 바로 시작해요. 기간이 짧고 짐 옮기는 일이 없어요. 살면서 공사: 짐을 방마다 옮기며 나눠 해요. 기간이 늘고 짐 덮기 · 옮기기 비용이 더 들 수 있어요." />} error={eHome.occupied}>
-              {/* 11/29 점검: 둘 중 하나 고르기는 공급/전용과 같은 묶음 단추 한 모양 */}
+              {/* 둘 중 하나 고르기는 공급/전용과 같은 묶음 단추 한 모양 */}
               <Segmented legend="공사할 때 집" hideLegend full value={d.occupied === null ? null : d.occupied ? "yes" : "no"} onChange={(v) => set({ occupied: v === "yes" })}
                 options={[{ value: "yes", label: "살면서 공사" }, { value: "no", label: "빈 집" }]} />
             </Row>

@@ -232,7 +232,7 @@ export function MarketSheet({ q, title = "표준견적서 줄", peek }: { q: Out
           <h3 className={s.tradeHead}>
             <span>
               {t.name}
-              {/* 11/29 점검: 줄이 바뀌어도 '·'가 줄 맨 앞에 오지 않게 항목마다 묶어요 */}
+              {/* 줄이 바뀌어도 '·'가 줄 맨 앞에 오지 않게 항목마다 묶어요 */}
               <small className="mj-num"><span className={s.nowrap}>자재 {wonFull(t.material)}&nbsp;·</span> <span className={s.nowrap}>인건비 {wonFull(t.labor)}&nbsp;·</span> <span className={s.nowrap}>경비 {wonFull(t.expense)}</span></small>
             </span>
             <b className="mj-num">{wonFull(t.total)}</b>

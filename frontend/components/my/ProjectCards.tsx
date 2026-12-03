@@ -62,7 +62,7 @@ function Card({ c }: { c: MyCard }) {
   const todo = p.todo && p.todo.text ? p.todo : null;
   const todoHref = todo && inSite(todo.link) ? withTrade(todo.link, todo.trade) : null;
   const picked = p.vendors.length > 0;
-  // 11/29 점검: 고객 차례인 업체 줄이 있으면 큰 단추는 그 일 하나(할 일 줄 단추와 둘이 겹치지 않게)
+  // 고객 차례인 업체 줄이 있으면 큰 단추는 그 일 하나(할 일 줄 단추와 둘이 겹치지 않게)
   const turn = picked ? myVendorRows(base, p.vendors, c.rows).find(({ vendor: v }) => v.next.who === "customer") : undefined;
   const turnLabel = turn ? `${turn.row?.vendor_name ?? turn.vendor.vendor_name} ${TURN_WORD[turn.row?.status ?? turn.vendor.status] ?? "확인하기"}` : null;
   return (

@@ -83,7 +83,7 @@
   .msgs { padding: 20px 28px; }
   .input, .quick { padding-inline: max(28px, calc((100% - 760px) / 2)); }
   .input { padding-top: 12px; padding-bottom: 16px; }
-  .tabs { display: none; } /* 단계는 위 공사 띠 한 곳에서(11/29 점검). 보드 칸 이동은 패널 제목 옆 ‹ › */
+  .tabs { display: none; } /* 단계는 위 공사 띠 한 곳에서. 보드 칸 이동은 패널 제목 옆 ‹ › */
 }
 .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pics img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--mj-surface-sub); }
@@ -146,14 +146,14 @@
 .vdTags span { padding: 4px 10px; border-radius: var(--mj-radius-chip); background: var(--mj-surface-sub); color: var(--mj-text-sub); font-size: var(--mj-type-caption); }
 /* 새로고침 전에 나눈 답(저장된 글만, #225) */
 .past { margin: 4px 0 0; white-space: pre-line; color: var(--mj-text); }
-/* 11/29 점검: 다시 불러온 답의 공정 배지 · 업체에 물어볼 말 상자 */
+/* 다시 불러온 답의 공정 배지 · 업체에 물어볼 말 상자 */
 .pastAns { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 4px; color: var(--mj-text); }
 .pastAns > p { margin: 0; }
 .pastTag { margin-top: 4px; padding: 2px 10px; border-radius: var(--mj-radius-pill); background: var(--mj-primary-weak); color: var(--mj-primary); font-size: var(--mj-type-caption); font-weight: var(--mj-weight-bold); }
 .pastAsk { align-self: stretch; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--mj-radius-field); background: var(--mj-surface-sub); }
 .pastAsk b { font-size: var(--mj-type-caption); color: var(--mj-text-sub); }
 .pastAsk p { margin: 0; }
-/* 11/29 점검: 화면 높이를 고정하고 대화 칸 안에서만 스크롤해요(머리 · 띠 · 플랜 · 입력 칸은 그대로) */
+/* 화면 높이를 고정하고 대화 칸 안에서만 스크롤해요(머리 · 띠 · 플랜 · 입력 칸은 그대로) */
 .log { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 @media (min-width: 1024px) { .log { padding-inline: max(28px, calc((100% - 760px) / 2)); } }
 

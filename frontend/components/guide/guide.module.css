@@ -42,7 +42,7 @@
 .tileIc { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--mj-surface); box-shadow: inset 0 0 0 1px var(--mj-line); color: var(--mj-primary); }
 .tile b { display: block; font-size: var(--mj-type-body); font-weight: var(--mj-weight-bold); }
 .tile small { display: block; color: var(--mj-text-mute); font-size: var(--mj-type-caption); }
-/* 11/29 점검: 폰은 1열(2열이면 '견적서 / 읽기'처럼 제목이 꺾여요) */
+/* 폰은 1열(2열이면 '견적서 / 읽기'처럼 제목이 꺾여요) */
 @media (max-width: 479px) { .tiles { grid-template-columns: minmax(0, 1fr); } .tile b, .tile small { word-break: keep-all; } }
 
 /* 용어 카드(첫 화면 · 용어 사전). 테두리는 그림 위에 겹친 층(::after)에 그려서 hover · 초점 강조가 그림에 가리지 않고 네 변 모두 보여요 */

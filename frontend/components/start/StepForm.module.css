@@ -18,7 +18,7 @@
 .tipMore { padding: 0; border: 0; background: none; font: inherit; color: var(--mj-link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .tipMore:hover { color: var(--mj-link-hover); }
 .area { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.area > :first-child { flex: 1 1 160px; } /* 11/29 점검: 지역 칸 · 묶음 단추와 같은 폭 */
+.area > :first-child { flex: 1 1 160px; } /* 지역 칸 · 묶음 단추와 같은 폭 */
 .part { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--mj-line-soft); }
 
 .pick {
