@@ -7,9 +7,11 @@ DB · HTTP를 모른다: 프로젝트 사실(ProjectFacts)과 지식(KB)은 chat
 """
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from functools import partial
 
 from app.agent import llm
 from app.agent.schemas import FAILED_TEXT, Turn
@@ -46,6 +48,7 @@ from app.agent.v3.specialists import registered
 from app.agent.v3.trades import BY_CODE, trades_in
 from app.config import settings
 
+log = logging.getLogger(__name__)
 TURN_SECONDS = 45  # 한 턴 마감(chat.service 잠금은 두 배)
 # 범위 밖 답에서 되받을 낱말 꼴(위에서 처음 맞는 것만). 고객 글은 그대로 옮기지 않는다
 OFF_KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -319,6 +322,21 @@ async def _interpret_before_split(
     return results
 
 
+async def _given(value: object | None) -> object | None:
+    return value
+
+
+async def _ask_trade(
+    interpret: Callable[..., Awaitable[object]], question: str, context: str
+) -> object | None:
+    try:
+        return await interpret(question, context=context)
+    except Exception as e:  # noqa: BLE001 - 해석 하나가 깨져도 그 공종만 '설명을 만들지 못했어요'
+        if not isinstance(e, llm.LLMError):
+            log.warning("공종 해석 오류: %s", type(e).__name__)
+        return None
+
+
 async def _interpret(
     tasks: list[Task],
     kb: KB,
@@ -327,17 +345,18 @@ async def _interpret(
     *,
     before_split: dict[TradeCode, object | None],
 ) -> KB:
-    results: dict[tuple[str, str], object | None] = {}
+    # (공종, 질문)마다 마지막 차례의 값이나 물음 하나만 남기고, 물음은 함께 보낸다
+    jobs: dict[tuple[str, str], Callable[[], Awaitable[object | None]]] = {}
     for task in tasks:
         if task.route != "trade" or not task.trades:
             continue
         code = task.trades[0]
         seeded = kb.interpretations.get((code, task.search_text))
         if seeded is not None:
-            results[code, task.search_text] = seeded
+            jobs[code, task.search_text] = partial(_given, seeded)
             continue
         if code in before_split:
-            results[code, task.search_text] = before_split[code]
+            jobs[code, task.search_text] = partial(_given, before_split[code])
             continue
         specialist = registered().get(code)
         if specialist is None or specialist.interpret_question is None:
@@ -362,17 +381,25 @@ async def _interpret(
             context = f"{context}\n확인 중인 질문: {slot.question}"
         if not question:
             continue
-        try:
-            result = await specialist.interpret_question(question, context=check.mask(context))
-        except llm.LLMError:
-            result = None
-        results[code, task.search_text] = result
-    return replace(kb, interpretations=results) if results else kb
+        jobs[code, task.search_text] = partial(
+            _ask_trade, specialist.interpret_question, question, check.mask(context)
+        )
+    if not jobs:
+        return kb
+    got = await asyncio.gather(*(job() for job in jobs.values()))
+    return replace(kb, interpretations=dict(zip(jobs, got, strict=True)))
+
+
+async def _search(lookup: VectorLookup, query: str) -> tuple[str, ...]:
+    try:
+        return await lookup(query)
+    except Exception as e:  # noqa: BLE001 - 검색 하나가 깨져도 그 검색어만 키워드 검색으로
+        log.warning("자료 검색 오류: %s", type(e).__name__)
+        return ()
 
 
 async def _prepare_search(tasks: list[Task], kb: KB, lookup: VectorLookup) -> KB:
-    vectors = dict(kb.vector_rids)
-    cached: dict[str, tuple[str, ...]] = {}
+    wanted: dict[tuple[str, str], str] = {}  # (공종, 질문) → 검색어
     for task in tasks:
         if task.route != "trade" or not task.trades:
             continue
@@ -387,11 +414,34 @@ async def _prepare_search(tasks: list[Task], kb: KB, lookup: VectorLookup) -> KB
         query = specialist.vector_query(question)
         if query and question:
             query = check.mask(query).strip()[:TEXT_MAX]
-            if query and query not in cached:
-                cached[query] = await lookup(query)
             if query:
-                vectors[code, question] = cached[query]
-    return replace(kb, vector_rids=vectors) if vectors else kb
+                wanted[code, question] = query
+    if not wanted:
+        return kb
+    # 같은 검색어는 한 번만, 다른 검색어끼리는 함께 보낸다
+    queries = list(dict.fromkeys(wanted.values()))
+    found = await asyncio.gather(*(_search(lookup, q) for q in queries))
+    by_query = dict(zip(queries, found, strict=True))
+    return replace(
+        kb, vector_rids={**kb.vector_rids, **{k: by_query[q] for k, q in wanted.items()}}
+    )
+
+
+async def _prepare(
+    tasks: list[Task],
+    kb: KB,
+    masked: str,
+    button: Button | None,
+    *,
+    before_split: dict[TradeCode, object | None],
+    lookup: VectorLookup | None,
+) -> KB:
+    """공종 해석과 자료 검색 준비를 함께 돌린다. 둘은 서로의 결과를 쓰지 않는다."""
+    read = _interpret(tasks, kb, masked, button, before_split=before_split)
+    if lookup is None:
+        return await read
+    got, found = await asyncio.gather(read, _prepare_search(tasks, kb, lookup))
+    return replace(kb, interpretations=got.interpretations, vector_rids=found.vector_rids)
 
 
 def _safety(warn: list[str], g: GateResult, ctx: TurnContext, brief: tuple[str, ...]) -> TurnResult:
@@ -562,9 +612,9 @@ async def run_turn(
             task = replace(task, route="trade")
             tasks = [task]
     if ctx.mode == "llm":
-        kb = await _interpret(tasks, kb, masked, button, before_split=before_split)
-        if load_vectors is not None:
-            kb = await _prepare_search(tasks, kb, load_vectors)
+        kb = await _prepare(
+            tasks, kb, masked, button, before_split=before_split, lookup=load_vectors
+        )
     names: list[str] = []
     looped: list[str] = []
     failed_parts = 0
