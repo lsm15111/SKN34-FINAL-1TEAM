@@ -596,6 +596,27 @@ def test_change_words_read_as_do_for_me_still_get_the_card(reads):
     assert r.social == "do_for_me" and not r.apps
 
 
+def test_keep_words_read_as_a_change_get_no_new_card(reads):
+    from app.agent.v3 import changes
+    from app.agent.v3.answer import Part
+
+    text = "잠깐, 그거 취소할래. 역시 24평 그대로 둬"
+    past = [
+        Turn(role="user", text="내 공사 평수를 32평으로 바꿔 줘"),
+        Turn(role="assistant", text=templates.CHANGE["ask"]),
+    ]
+    r = reads(out("followup", "", ("change_project", [])), text=text, history=past)
+    assert r.alone and r.apps[0].wish.keep
+    facts = ProjectFacts(
+        stage="standard", trades=["dobae"], area_m2=84.9, area_basis="supply", grade="basic",
+        rev=1, home=True,
+    )  # fmt: skip
+    part = Part(route="guide")
+    changes.answer(part, r.apps[0].wish, (), facts)
+    said = [x.text for s in part.sections for x in s.sentences]
+    assert said == [templates.CHANGE["keep"], "면적: 84.9㎡ · 공급"] and not part.cards
+
+
 def test_turn_answers_the_change_card_alone(monkeypatch):
     from app.agent.v3 import changes
     from app.agent.v3.apps import App

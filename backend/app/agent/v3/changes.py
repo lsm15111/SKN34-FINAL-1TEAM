@@ -52,6 +52,22 @@ NOT_ORDER = re.compile(
     r"|알려|설명|보여|추천|찾아|뭐|왜"
 )
 TO = re.compile(r"\s*(?:으로|로)")  # 'A에서 B로'면 B
+QUOTED = re.compile(
+    r"['\"‘’“”「」『』][^'\"‘’“”「」『』]*['\"‘’“”「」『』]"
+)  # 따옴표 안은 값으로 읽지 않는다
+NAME = re.compile(r"(?:이름|제목|명칭)(?:[^,.!?]*?(?:으로|로)(?!\w))?")  # 바꿀 이름까지
+# 공간 · 벽 · 천장만 고르는 말('거실만', '천장은 빼고'). 채팅으로는 안 바꾼다
+PART = re.compile(
+    r"(?:(?:안방|작은\s*방|큰\s*방|방\s*(?:하나|한\s*개|한\s*칸|두\s*개)|방|거실|주방|부엌|천장|현관"
+    r"|드레스\s*룸|베란다|발코니)\s*(?:만|은|는|빼고)|벽\s*만)(?!\w)"
+)
+# 앞에서 꺼낸 바꾸기를 그만두는 말
+KEEP = re.compile(
+    r"그대로\s*(?:둬|두|할|갈|유지|해)|원래대로|(?:바꾸|빼|없애|고치)지\s*(?:마|말|않)"
+    r"|안\s*(?:바꿀|바꿔|바꾸|고칠)|(?:그거|그건|그것|이거|이건|아까|방금)\s*(?:거|것)?\s*취소"
+    r"|관둘|관둬|없던\s*걸로"
+)
+OBJ = re.compile(r"\w(?:은|는|을|를|만|건|걸)\s*$")  # '방 하나는 빼고'처럼 뺄 것이 따로 있음
 
 
 @dataclass(frozen=True)
@@ -66,6 +82,9 @@ class Wish:
     grade: str = ""
     floor: str = ""
     mokgong: tuple[str, ...] = ()
+    name: bool = False  # 공사 이름을 바꾸려 함
+    part: bool = False  # 공간 · 벽 · 천장만 고르려 함
+    keep: bool = False  # 바꾸지 말라고 함
 
 
 @dataclass(frozen=True)
@@ -119,12 +138,19 @@ def _trades(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         end = next((x for x, c in spots[i + 1 :] if c != code), len(text))
         if DROP.search(text, at, end):
             drops.append(code)
-    if not drops and len(named) == 1 and DROP.search(text):  # '빼 줘, 마루'처럼 앞에 온 말
+    # '빼 줘, 마루'처럼 공종 말보다 앞에 온 말. '방 하나는 빼고'처럼 뺄 것이 따로 있으면 아님
+    m = DROP.search(text)
+    before = text[: m.start()] if m else ""
+    if not drops and len(named) == 1 and m and m.start() < spots[0][0] and not OBJ.search(before):
         drops = list(named)
     return named, tuple(dict.fromkeys(drops))
 
 
 def wish_of(text: str) -> Wish:
+    text = QUOTED.sub(" ", text)
+    name = NAME.search(text) is not None
+    text = NAME.sub(" ", text)
+    keep = KEEP.search(text) is not None and not VERB.search(KEEP.sub(" ", text))
     pyeong = m2 = None
     if m := _target(list(PYEONG.finditer(text)), text):
         pyeong = Decimal(m.group(1) or m.group(2))
@@ -142,15 +168,20 @@ def wish_of(text: str) -> Wish:
         grade=_word(GRADE_WORDS, text),
         floor=_word(FLOOR_WORDS, text),
         mokgong=tuple(k for k, rx in MOK_WORDS if rx.search(text)),
+        name=name,
+        part=PART.search(text) is not None,
+        keep=keep,
     )
 
 
 def asked(text: str) -> Wish | None:
     """문맥 해석 없이(LLM 미사용 · 해석 실패) 분명한 바꾸기 부탁만 읽는다. 물음 · 설명 부탁이면 None."""
-    if not VERB.search(text) or NOT_ORDER.search(text):
+    if NOT_ORDER.search(text):
         return None
     w = wish_of(text)
-    return w if w.m2 is not None or any(c in OPEN for c in w.named) else None
+    if not (VERB.search(text) or w.keep):
+        return None
+    return w if w.m2 is not None or w.name or any(c in OPEN for c in w.named) else None
 
 
 def value(steps: list[Step], rev: int) -> str:
@@ -228,6 +259,8 @@ def _area(m2: float | Decimal | None, basis: str | None) -> str:
 def plan(wish: Wish, trades: tuple[str, ...], f: ProjectFacts) -> Plan:
     """고객이 바라는 것을 이 집 값과 견줘 바꿀 것 · 카드 표 줄 · 못 하는 까닭으로 나눈다."""
     out = Plan([], [], [])
+    if wish.name:
+        out.lines.append(templates.CHANGE["name"])
     if wish.m2 is not None:
         basis = wish.basis or f.area_basis or "supply"
         if not MIN_M2 < wish.m2 < MAX_M2:
@@ -246,6 +279,9 @@ def plan(wish: Wish, trades: tuple[str, ...], f: ProjectFacts) -> Plan:
             out.lines.append(templates.CHANGE["tile"])
         elif code not in OPEN:
             out.lines.append(templates.CHANGE["other"].format(ko=_ko(code)))
+        elif wish.part:
+            if templates.CHANGE["part"] not in out.lines:
+                out.lines.append(templates.CHANGE["part"])
         elif code in wish.drops:
             _drop(out, code, now, after)
         else:
@@ -318,6 +354,9 @@ def _why_not(f: ProjectFacts | None) -> str | None:
 
 def answer(part: Part, wish: Wish, trades: tuple[str, ...], f: ProjectFacts | None) -> None:
     """확인 카드(바꾸기 전후 표 + [적용하기] · [취소]). 바꿀 것이 없으면 까닭만."""
+    if wish.keep:
+        _say(part, _keep_lines(wish, f))
+        return
     why = _why_not(f)
     if why is not None or f is None:
         _say(part, [why or templates.CHANGE["no_project"]])
@@ -346,6 +385,16 @@ def answer(part: Part, wish: Wish, trades: tuple[str, ...], f: ProjectFacts | No
         choices=[*apply, Choice(text="취소", route="guide", slot=CANCEL)],
     )
     _say(part, [*head, *p.lines, templates.CHANGE["after"]], card)
+
+
+def _keep_lines(wish: Wish, f: ProjectFacts | None) -> list[str]:
+    """바꾸지 말라는 말: 새 카드 없이 지금 값만."""
+    out = [templates.CHANGE["keep"]]
+    if f is not None and wish.m2 is not None and f.area_m2 is not None:
+        out.append(f"면적: {_area(f.area_m2, f.area_basis)}")
+    if f is not None and any(c in OPEN for c in wish.named) and f.trades:
+        out.append(f"공정: {' · '.join(map(_ko, f.trades))}")
+    return out
 
 
 def _say(part: Part, lines: list[str], card: UiCard | None = None) -> None:

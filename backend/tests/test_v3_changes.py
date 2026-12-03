@@ -238,6 +238,36 @@ def test_change_words_are_not_refused_as_something_ai_cannot_do():
     assert "대신 못 해요" not in said and r.answer.cards[0].kind == "confirm"
 
 
+THREE = BOTH.model_copy(
+    update={"trades": ["dobae", "mokgong", "floor"], "area_m2": 84.9, "mokgong_items": ["molding"], "rev": 1}
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("text", "lines", "value"),
+    [
+        ("내 공사 이름 '상계동 32평'으로 바꿔 줘", [CHANGE["name"]], None),
+        ("방이 세 개인데 방 하나는 빼고 거실만 도배하는 걸로 해 줘", [CHANGE["part"]], None),
+        ("천장은 빼고 벽만 도배하는 걸로 수정해 줘", [CHANGE["part"]], None),
+        ("잠깐, 그거 취소할래. 역시 24평 그대로 둬", [CHANGE["keep"], "면적: 84.9㎡ · 공급"], None),
+        ("우리 집 평수 24평 말고 32평으로 수정해 줘", [CHANGE["ask"], CHANGE["after"]], "area:105.8:supply@1"),
+        ("대신 도배 공정만 하나 추가해 줘", [CHANGE["has"].format(ko="도배")], None),
+    ],
+)  # fmt: skip
+def test_names_spaces_and_keep_words_do_not_open_a_wrong_card(text, lines, value):
+    r = run(text, THREE)
+    assert [x.text for s in r.answer.sections for x in s.sentences] == lines
+    assert [c.choices[0].value for c in r.answer.cards if c.kind == "confirm"] == (
+        [value] if value else []
+    )
+
+
+def test_keep_words_with_a_change_left_still_change():
+    assert not changes.wish_of("도배는 그대로 두고 바닥만 빼 줘").keep
+    assert changes.wish_of("마루 빼지 말고 그대로 둬").keep
+    assert changes.wish_of("빼 줘, 마루").drops == ("floor",)
+
+
 def test_danger_words_get_the_safety_text_before_a_change_card():
     r = run("두꺼비집에서 타는 냄새가 나는데 바닥 빼 줘", BOTH)
     assert r.answer.trace.parts == ["safety"] and not r.answer.cards
