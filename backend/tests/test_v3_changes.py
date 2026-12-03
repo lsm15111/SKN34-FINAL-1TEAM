@@ -236,3 +236,8 @@ def test_change_words_are_not_refused_as_something_ai_cannot_do():
     r = run("도배 공정 추가해 줘", FLOOR)
     said = " ".join(x.text for s in r.answer.sections for x in s.sentences)
     assert "대신 못 해요" not in said and r.answer.cards[0].kind == "confirm"
+
+
+def test_danger_words_get_the_safety_text_before_a_change_card():
+    r = run("두꺼비집에서 타는 냄새가 나는데 바닥 빼 줘", BOTH)
+    assert r.answer.trace.parts == ["safety"] and not r.answer.cards

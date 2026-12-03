@@ -618,3 +618,13 @@ def test_turn_answers_the_change_card_alone(monkeypatch):
     card = r.answer.cards[0]
     assert card.kind == "confirm" and card.choices[0].value == "drop:floor@2"
     assert r.answer.trace.parts == ["app:change_project"] and r.answer.trace.prompts == []
+
+
+def test_app_asks_with_danger_get_only_safety(reads, monkeypatch):
+    said = "두꺼비집에서 타는 냄새가 나는데 업체 골라 줘"
+    got = reads(out("new", "", ("pick_vendors", []), danger=("electric",)), text=said)
+    assert got.danger == ("electric",) and not got.alone and not got.apps
+    monkeypatch.setattr(settings, "agent_context", True)
+    _read_as(monkeypatch, got)
+    r = asyncio.run(turn.run_turn(said, CTX, kb=KB, facts=None))
+    assert r.answer.trace.parts == ["safety"] and not r.answer.cards

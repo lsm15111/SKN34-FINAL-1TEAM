@@ -497,11 +497,13 @@ async def run_turn(
             masked, history or [], waiting=waiting, view=ctx.view, has_project=has_project,
             memo=memo,
         )  # fmt: skip
-    if read is not None and read.alone:
+    if read is not None and read.alone:  # 지금 위험한 말이면 문맥 해석이 앱 일로 두지 않아요
         return await _app_turn(
             read.apps, read.gate, ctx, facts, load_vendors, read.brief, cant=read.cant
         )
-    if read is None and button is None and (wish := changes.asked(masked)) is not None:
+    hurry = bool(hazard.notices(customer))  # 해석이 없으면 위험은 낱말로 봐요
+    wish = None if read is not None or button is not None or hurry else changes.asked(masked)
+    if wish is not None:
         # 문맥 해석이 없어도 분명한 공사 바꾸기 부탁은 확인 카드로(대신 못 한다고 하지 않아요)
         found = (apps.App(changes.KIND, wish.named, wish=wish),)
         g = GateResult(route="guide", confidence=None, source="rule")
