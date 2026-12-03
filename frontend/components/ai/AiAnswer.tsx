@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/Button";
 import { CalcBox, type CalcLine } from "@/components/ui/CalcBox";
 import { replyText } from "@/components/vendors/v3text";
 import { md, won } from "@/lib/format";
-import type { AiAnswer as Answer, AiButton, AiCalc, AiCard, AiChoice, AiTable, AiVendor } from "@/lib/api/chat";
+import type { AiAnswer as Answer, AiCalc, AiCard, AiChoice, AiTable, AiVendor } from "@/lib/api/chat";
 import s from "./ai.module.css";
+import { VisitConfirm, type OnPick } from "./VisitConfirm";
 
 /** 재재 화면처럼 그 자리에서 여는 화면이 있으면 버튼 동작을 넘겨받아요(true면 옮기지 않아요, 2026-11-26).
  *  choice는 누른 버튼(공정 등) */
@@ -45,7 +46,7 @@ function calcLine(c: AiCalc): CalcLine | null {
   return null;
 }
 
-function Choices({ choices, projectId, onPick }: { choices: AiChoice[]; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+function Choices({ choices, projectId, onPick }: { choices: AiChoice[]; projectId?: string; onPick?: OnPick }) {
   const handle = useContext(AiActionContext);
   // dry=true면 다룰 수 있는지만 봐요
   const onAction = handle ? (c: AiChoice, dry: boolean) => (dry ? handle(`?${c.action}`, c) : handle(c.action!, c)) : null;
@@ -107,7 +108,7 @@ function VendorAsk({ lines }: { lines: string[] }) {
 }
 
 // 업체 카드(목록 · 골라 준 곳): 화면이 따로 그리지 않을 때의 모양. 담기는 업체 칸에서 해요
-function Vendors({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+function Vendors({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: OnPick }) {
   const rows: AiVendor[] = card.vendors ?? [];
   return (
     <section className={s.compare} aria-label={card.title}>
@@ -125,7 +126,7 @@ function Vendors({ card, projectId, onPick }: { card: AiCard; projectId?: string
   );
 }
 
-function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: OnPick }) {
   const host = useContext(AiCardContext);
   if (card.kind === "vendors" || card.kind === "vendor_pick") {
     const own = host?.(card);
@@ -141,6 +142,8 @@ function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string;
       </>
     );
   }
+  // 실측 요청 확인 카드: 누르기 전에는 보내지 않고, 누른 뒤 결과로 잠가요
+  if (card.kind === "visit_confirm") return <VisitConfirm card={card} onPick={onPick} />;
   if (card.kind === "visit_draft" && card.draft) {
     const d = card.draft;
     return (
@@ -158,7 +161,7 @@ function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string;
   return <Choices choices={card.choices} projectId={projectId} onPick={onPick} />;
 }
 
-export function AiAnswer({ answer, projectId, onPick }: { answer: Answer; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+export function AiAnswer({ answer, projectId, onPick }: { answer: Answer; projectId?: string; onPick?: OnPick }) {
   const many = answer.sections.length > 1;
   const lines = answer.calc.map(calcLine).filter((x): x is CalcLine => x !== null);
   const notes = answer.calc.filter((c) => calcLine(c) === null && (c.note || c.qty != null));

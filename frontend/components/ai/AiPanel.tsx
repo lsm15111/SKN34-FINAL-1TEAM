@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { AsidePanel } from "@/components/site/AsideSlot";
 import { Button } from "@/components/ui/Button";
 import { errorText } from "@/lib/backend/client";
-import { APPLY_SLOT, askAi, newClientKey, type AiButton, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, newClientKey, VISIT_SEND_SLOT, type AiButton, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
 import { AiAnswer } from "./AiAnswer";
 import s from "./ai.module.css";
 
@@ -77,9 +77,10 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
     }
   }
 
-  async function send(q: string, button?: AiButton) {
+  /** 받은 답을 돌려줘요(실측 요청 확인 카드가 결과로 잠가요). 못 받으면 null */
+  async function send(q: string, button?: AiButton): Promise<AiTurnOut | null> {
     const t = q.trim().slice(0, MAX);
-    if (!t || busy) return;
+    if (!t || busy) return null;
     setBusy(true);
     setError("");
     setMsgs((m) => [...m, { role: "user", text: t }]);
@@ -91,9 +92,11 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
       });
       if (out.chat_id) setChatId(out.chat_id);
       setMsgs((m) => [...m, { role: "ai", out }]);
-      if (button?.slot === APPLY_SLOT) router.refresh();
+      if (button?.slot === APPLY_SLOT || button?.slot === VISIT_SEND_SLOT) router.refresh();
+      return out;
     } catch (e) {
       setError(errorText(e));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -132,7 +135,7 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
           m.role === "user" ? (
             <p key={i} className={s.user}>{m.text}</p>
           ) : (
-            <AiAnswer key={i} answer={m.out.answer} projectId={projectId} onPick={(q, b) => void send(q, b)} />
+            <AiAnswer key={i} answer={m.out.answer} projectId={projectId} onPick={(q, b) => send(q, b)} />
           ),
         )}
       </div>

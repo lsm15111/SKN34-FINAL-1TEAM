@@ -14,7 +14,7 @@ export type AiDraft = { wish_start?: string | null; wish_end?: string | null; ve
 export type AiTable = { cols: string[]; rows: { cells: string[]; cites: string[] }[]; sources: string[] };
 /** 업체 카드 한 줄: 업체 목록 값 그대로(가견적은 업체가 확인한 단가로 낸 부가세 포함 금액) */
 export type AiVendor = { vendor_id: string; name: string; rating?: string | null; review_count: number; estimate_total?: number | null; checks: { key: string; label: string; ok: boolean }[]; shortlisted: boolean; sgg?: string; done_count?: number; reply_hours?: number | null };
-export type AiCard = { kind: "calc" | "visit_draft" | "open_calendar" | "grade_preview" | "faq" | "choices" | "next_step" | "compare" | "house" | "vendors" | "vendor_pick" | "confirm"; title: string; text: string; choices: AiChoice[]; calc: AiCalc[]; draft?: AiDraft | null; table?: AiTable | null; trade?: string | null; vendors?: AiVendor[] };
+export type AiCard = { kind: "calc" | "visit_draft" | "open_calendar" | "grade_preview" | "faq" | "choices" | "next_step" | "compare" | "house" | "vendors" | "vendor_pick" | "confirm" | "visit_confirm"; title: string; text: string; choices: AiChoice[]; calc: AiCalc[]; draft?: AiDraft | null; table?: AiTable | null; trade?: string | null; vendors?: AiVendor[]; /** 실측 요청 확인 카드를 누른 결과(누른 카드를 잠가요) */ result?: "sent" | "failed" | "cancelled" | null };
 export type AiSource = { ref: string; title: string; kind: string };
 export type AiSection = { title: string; sentences: string[]; caution: string; tip: string; source: "card" | "extract" | "llm" | "template" | "calc"; route: AiRoute; trade?: string | null; sources: AiSource[] };
 export type AiAsk = { trade: string; slot: string; question: string; options: string[] };
@@ -23,6 +23,8 @@ export type AiTurnOut = { chat_id: string | null; rev: number | null; mode: "fre
 export type AiButton = { route: AiRoute; trade?: string | null; slot?: string | null; value?: string | null };
 // 확인 카드의 [적용하기]: 서버가 공사 정보를 바꾸므로 누른 뒤 화면을 새로 읽어요
 export const APPLY_SLOT = "app.apply";
+// 실측 요청 확인 카드의 [실측 요청 보내기]: 실측 요청이 생기므로 누른 뒤 화면을 새로 읽어요
+export const VISIT_SEND_SLOT = "app.visit.send";
 export type AiTurnIn = { client_key: string; text: string; chat_id?: string | null; context: { screen?: AiScreen | null; project_id?: string | null; ids?: string[] }; button?: AiButton | null };
 export type AiFaq = { id: string; question: string; sentences: string[]; tip: string; sources: AiSource[]; actions: string[] };
 export type AiThread = { chat_id: string; updated_at: string; preview: string };

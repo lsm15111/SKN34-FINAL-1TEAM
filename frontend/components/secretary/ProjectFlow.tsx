@@ -27,7 +27,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { APPLY_SLOT, askAi, newClientKey, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, newClientKey, VISIT_SEND_SLOT, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
 import type { ApiCompare, ApiFinalQuotes, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -523,9 +523,9 @@ export function ProjectFlow({ data }: { data: FlowData }) {
   }
 
   const asking = asks.length > 0 && !asks[asks.length - 1].out && !asks[asks.length - 1].err && asks[asks.length - 1].past == null;
-  async function ask(q: string, button: AiButton | null = null, fromInput = false) {
+  async function ask(q: string, button: AiButton | null = null, fromInput = false): Promise<AiTurnOut | null> {
     const t = q.trim().slice(0, 1000);
-    if (!t || asking || !restored) return; // 답을 기다리는 동안 · 이전 대화를 읽는 동안 새 질문을 막아요(답이 엇갈리지 않게 · 대화 하나로)
+    if (!t || asking || !restored) return null; // 답을 기다리는 동안 · 이전 대화를 읽는 동안 새 질문을 막아요(답이 엇갈리지 않게 · 대화 하나로)
     if (fromInput) setText(""); // 입력칸에서 보낼 때만 비워요(질문 버튼은 글이 같아도 쓰던 글을 남겨요)
     setAsks((a) => [...a, { q: t, at: clockNow() }]);
     turnStart.current = true;
@@ -535,9 +535,11 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       if (out.chat_id) setChatId(out.chat_id);
       const to = linkBoard(t, out, activeRef.current === from && from !== "all");
       setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, out, to } : x)));
-      if (button?.slot === APPLY_SLOT) startRefresh(() => router.refresh());
+      if (button?.slot === APPLY_SLOT || button?.slot === VISIT_SEND_SLOT) startRefresh(() => router.refresh());
+      return out;
     } catch (e) {
       setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, err: errorText(e) } : x)));
+      return null;
     }
   }
 
@@ -1082,7 +1084,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
                 {a.at ? <p className={s.timeLine}>{a.at}</p> : null}
                 <p className={s.me} ref={i === asks.length - 1 ? lastQ : undefined}>{a.q}</p>
                 <div className={s.bot}><div className={s.face}><Jaejae mouth={a.out ? "smile" : "flat"} /></div><div className={s.bubble}>
-                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => void ask(q, b ?? null)} />{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
+                  {a.past != null ? <PastAnswer text={a.past} /> : a.out ? <><AiAnswer answer={a.out.answer} projectId={p.id} onPick={(q, b) => ask(q, b ?? null)} />{a.to != null ? go(a.to) : null}</> : a.err ? <p className="mj-error">{a.err}</p> : <p className={s.typing}>줄자로 재는 중…</p>}</div></div>
               </div>
             ))}
             {!restored && !restoreFail ? <p className={s.done} role="status">이전 대화를 불러오는 중이에요</p> : null}
