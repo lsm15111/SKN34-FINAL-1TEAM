@@ -1,7 +1,7 @@
 // 업체 정렬 · 필터(12/2 A안) 시험: pnpm test:unit
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checks, tradeChecklist, tradeChecks, viewCards } from "./vendorView.ts";
+import { checks, tradeChecks, viewCards, type TradeCheck } from "./vendorView.ts";
 
 const A = { name: "바른목공", estimate_total: 1350000, rating: "4.2", review_count: 33, reply_hours: 1, visit_fee: 0 };
 const B = { name: "새솜목공", estimate_total: 1282500, rating: "4.8", review_count: 6, reply_hours: 3, visit_fee: 0 };
@@ -41,17 +41,15 @@ test("체크 3가지 기준", () => {
   assert.deepEqual(checks(E), { free: true, fast: false, many: false });
 });
 
-test("공정별 체크리스트(3C): 공정마다 3가지 · 맞춘 수", () => {
-  assert.deepEqual(tradeChecklist("dobae").items.map((i) => i.key), ["estimate", "near", "many"]);
-  assert.deepEqual(tradeChecklist("mokgong").items.map((i) => i.key), ["estimate", "near", "fast"]);
-  assert.ok(tradeChecklist("mokgong").why);
-  assert.deepEqual(tradeChecklist("floor").items.map((i) => i.key), ["estimate", "near", "free"]);
-  // 가견적 있음 · 표준견적서 −8% · 답 1시간 → 목공 3/3
-  const a = tradeChecks("mokgong", { ...A, state: "ok", vs_standard_pct: "-8.0" });
-  assert.equal(a.n, 3);
-  // 가견적 없음(no_estimate) · 차이 모름 · 답 느림 → 0/3
-  assert.equal(tradeChecks("mokgong", { ...E, state: "no_estimate", vs_standard_pct: null }).n, 0);
-  // ±10% 경계는 안으로, 넘으면 밖
-  assert.equal(tradeChecks("dobae", { ...C, state: "ok", vs_standard_pct: "10.0" }).items[1].ok, true);
-  assert.equal(tradeChecks("dobae", { ...C, state: "ok", vs_standard_pct: "-10.5" }).items[1].ok, false);
+test("공정 3가지 체크는 서버 값 그대로 · 맞춘 수", () => {
+  const got: TradeCheck[] = [
+    { key: "estimate", label: "고른 일 가견적 있음", ok: true },
+    { key: "near", label: "표준견적서와 ±10% 안", ok: false },
+    { key: "fast", label: "답 1시간 안", ok: true },
+  ];
+  const r = tradeChecks({ ...A, checks: got });
+  assert.equal(r.n, 2);
+  assert.deepEqual(r.items.map((x) => x.key), ["estimate", "near", "fast"]);
+  // 서버 값이 없으면 0/0
+  assert.deepEqual(tradeChecks(E), { items: [], n: 0 });
 });

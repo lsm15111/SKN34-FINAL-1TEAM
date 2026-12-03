@@ -12,15 +12,21 @@ export type Shortlist = S["ShortlistOut"];
 
 const card = (c: Partial<VendorCardData> & Pick<VendorCardData, "vendor_id" | "name">): VendorCardData => ({
   sgg: "노원구", estimate_total: null, vs_standard_pct: null, rating: null, review_count: 0, done_count: 0,
-  visit_fee: 0, instant_badge: false, state: "ok", shortlisted: false, ...c,
+  visit_fee: 0, instant_badge: false, state: "ok", shortlisted: false, checks: [], ...c,
 });
 
-const GYEOL = card({ vendor_id: MOCK_VENDOR.gyeol, name: "결도배", estimate_total: 2774200, vs_standard_pct: "41", rating: "4.7", review_count: 3, done_count: 3, shortlisted: true });
-const MARU = card({ vendor_id: MOCK_VENDOR.maru, name: "마루와벽", estimate_total: 3186150, vs_standard_pct: "61", rating: "4.8", review_count: 5, done_count: 5, instant_badge: true, shortlisted: true });
-const HAN = card({ vendor_id: MOCK_VENDOR.hangyeol, name: "한결인테리어", rating: "5.0", review_count: 1, done_count: 1, state: "no_estimate" });
+/** 도배 3가지와 업체마다 맞추는지(서버 계산 엔진 vendor_score가 이 값들로 내는 결과를 옮겨 적었어요) */
+const CHECKLIST: NonNullable<VendorList["checklist"]> = {
+  items: [{ key: "estimate", label: "고른 일 가견적 있음" }, { key: "near", label: "표준견적서와 ±10% 안" }, { key: "many", label: "리뷰 30개 넘게" }], why: null,
+};
+const ck = (...ok: [boolean, boolean, boolean]) => CHECKLIST.items.map((x, i) => ({ ...x, ok: ok[i] }));
+
+const GYEOL = card({ vendor_id: MOCK_VENDOR.gyeol, name: "결도배", estimate_total: 2774200, vs_standard_pct: "41", rating: "4.7", review_count: 3, done_count: 3, shortlisted: true, checks: ck(true, false, false) });
+const MARU = card({ vendor_id: MOCK_VENDOR.maru, name: "마루와벽", estimate_total: 3186150, vs_standard_pct: "61", rating: "4.8", review_count: 5, done_count: 5, instant_badge: true, shortlisted: true, checks: ck(true, false, false) });
+const HAN = card({ vendor_id: MOCK_VENDOR.hangyeol, name: "한결인테리어", rating: "5.0", review_count: 1, done_count: 1, state: "no_estimate", checks: ck(false, false, false) });
 
 const base = (key: MockKey, area: string, region: string): Omit<VendorList, "local" | "nearby" | "nearby_sgg" | "shortlist" | "slots_left"> => ({
-  project_id: MOCK_PROJECT[key], trade: "dobae", region, area_name: area, standard_total: key === "part" ? 638501 : 1974069, consent_ver: "v3", vendors: [],
+  project_id: MOCK_PROJECT[key], trade: "dobae", region, area_name: area, standard_total: key === "part" ? 638501 : 1974069, consent_ver: "v3", vendors: [], checklist: CHECKLIST,
 });
 
 export function mockVendorList(key: MockKey): VendorList {

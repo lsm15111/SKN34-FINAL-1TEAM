@@ -11104,6 +11104,44 @@ export interface components {
             state: "ok" | "no_estimate" | "paper_unsupported" | "blocked_retry";
             /** Shortlisted */
             shortlisted: boolean;
+            /**
+             * Checks
+             * @description 그 공정 3가지를 맞추는지 (계산 엔진 vendor_score)
+             * @default []
+             */
+            checks: components["schemas"]["VendorCheckOut"][];
+        };
+        /** VendorCheckOut */
+        VendorCheckOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "estimate" | "near" | "fast" | "many" | "free";
+            /** Label */
+            label: string;
+            /** Ok */
+            ok: boolean;
+        };
+        /** VendorChecklistItemOut */
+        VendorChecklistItemOut: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "estimate" | "near" | "fast" | "many" | "free";
+            /** Label */
+            label: string;
+        };
+        /** VendorChecklistOut */
+        VendorChecklistOut: {
+            /** Items */
+            items: components["schemas"]["VendorChecklistItemOut"][];
+            /**
+             * Why
+             * @description 그 공정에서 이 3가지를 보는 까닭
+             */
+            why?: string | null;
         };
         /** VendorContactOut */
         VendorContactOut: {
@@ -11263,6 +11301,8 @@ export interface components {
             nearby_sgg: string[];
             /** @description 담은 수 · 남은 칸 */
             shortlist?: components["schemas"]["ShortlistCountOut"] | null;
+            /** @description 그 공정에서 볼 3가지 (계산 엔진 vendor_score) */
+            checklist?: components["schemas"]["VendorChecklistOut"] | null;
         };
         /** VendorNextOut */
         VendorNextOut: {

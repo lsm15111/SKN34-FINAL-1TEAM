@@ -36,7 +36,7 @@ import { MOCK_V3B } from "@/lib/mock/v3b/mode";
 import { dateSeoul, dateShort, euro, won } from "@/lib/format";
 import { sizeLabel, TRADE_ORDER, tradeLabel } from "@/lib/labels";
 import { autoDone, boardStateFor, boardTarget, clampTarget, stdSource, isWaiting, quotesTarget, followNow, quoteAction, tabVendors, withQuery, withTrade, fitTrade, fitVendorOpen, CAME_KEYS, CLOSED_VISITS, norm, pickRule, pickStateOf, pickedOf, sendable, stuckSaid, stuckWhy, type PickState } from "./boardLink";
-import { FILTERS, SORTS, passes, tradeChecklist, tradeChecks, viewCards, type FilterKey, type SortKey } from "./vendorView";
+import { FILTERS, SORTS, passes, tradeChecks, viewCards, type FilterKey, type SortKey, type TradeChecklist } from "./vendorView";
 import { checkLeft, finalSum, flowCards, sameHalf } from "./flowAll";
 import { Jaejae } from "./Jaejae";
 import { FLOOR_TODO, MOK_TODO, Plan, PLAN_STEPS, TILE_TODO } from "./Plan";
@@ -405,7 +405,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
     return (
       <div className={s.cv} role="list" aria-label={`${TRADE_WORD[t]} 업체`}>
         {top.map((v) => {
-          const ck = tradeChecks(t, v);
+          const ck = tradeChecks(v);
           return (
             <div key={v.vendor_id} role="listitem" className={v.shortlisted ? `${s.cvc} ${s.cvcOn}` : s.cvc}>
               <b className={s.cvn}>{v.name}</b>
@@ -792,7 +792,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
             {/* 표준견적서 합계에는 목공 · 마루도 들어 있어서, 가견적 % 기준(도배만 시장 단가 · 서버 값)을 따로 보여요 */}
             {trade === "dobae" && (mokVendors || floorVendors || tileVendors) && vendors ? <p className={s.note}>가견적 %는 도배만 시장 단가 <b className="mj-num">{won(vendors.standard_total)}</b>와 견줘요. 표준견적서 합계에는 {[mokVendors ? "목공" : "", tileVendors ? "타일" : "", floorVendors ? "마루" : ""].filter(Boolean).join(" · ")}도 들어 있어요.</p> : null}
             {/* 고른 일을 안 하는 업체는 '이 일은 안 해요'로 두고, 담은 업체는 상태가 바뀌어도 남겨 빼기를 할 수 있게 해요(#291 리뷰) */}
-            <VendorRows list={listOf(trade).filter((v) => v.state === "ok" || v.state === "paper_unsupported" || v.shortlisted)} query={query} hi={hi} trade={trade} pick={pickOf(trade)} pid={pid} busy={busy} act={act} onOpen={(vendorId) => openVendor(vendorId, trade)} />
+            <VendorRows list={listOf(trade).filter((v) => v.state === "ok" || v.state === "paper_unsupported" || v.shortlisted)} checklist={vendorsOf(trade)?.checklist ?? null} query={query} hi={hi} trade={trade} pick={pickOf(trade)} pid={pid} busy={busy} act={act} onOpen={(vendorId) => openVendor(vendorId, trade)} />
           </>
         ) : <p className={s.note}>{TRADE_WORD[trade]} 업체를 확정했어요. 일정 칸을 봐 주세요.</p>}
         {trade === "dobae" && dSend.length && !deal ? (
@@ -1152,7 +1152,7 @@ function PickButton({ v, trade, pick, pid, busy, act, hint }: { v: Card; trade: 
   );
 }
 
-function VendorRows({ list, query, hi, trade, pick, pid, busy, act, onOpen }: { list: Card[]; query: string; hi: string[]; trade: Trade; pick: PickState; pid: string; busy: string | null; act: Act; onOpen: (vendorId: string) => void }) {
+function VendorRows({ list, checklist, query, hi, trade, pick, pid, busy, act, onOpen }: { list: Card[]; checklist: TradeChecklist | null; query: string; hi: string[]; trade: Trade; pick: PickState; pid: string; busy: string | null; act: Act; onOpen: (vendorId: string) => void }) {
   const key = norm(query);
   // 정렬 · 필터(12/2 A안): 처음엔 가견적 낮은 순 · 필터 없음. 걸린 업체는 흐리게 뒤로, 담은 업체는 그대로
   const [sort, setSort] = useState<SortKey>("estimate");
@@ -1170,11 +1170,11 @@ function VendorRows({ list, query, hi, trade, pick, pid, busy, act, onOpen }: { 
   if (!list.length) return <p className={s.note}>이 지역에 {TRADE_WORD[trade]} 가견적을 낸 업체가 아직 없어요.</p>;
   if (!shown.length) return <p className={s.note} role="status">찾는 업체가 없어요. 업체 이름이나 구 이름으로 찾아 주세요.</p>;
   const onKeys = on;
-  // 공정별 체크리스트(12/2 3C): 그 공정에서 볼 3가지를 위에 두고, 업체마다 ✓ 맞춘 수로 견줘요
-  const ckl = tradeChecklist(trade);
+  // 공정별 체크리스트(12/2 3C): 그 공정에서 볼 3가지를 위에 두고, 업체마다 ✓ 맞춘 수로 견줘요(서버 계산 엔진 값)
+  const ckl = checklist;
   return (
     <div className={s.vlist}>
-      <p className={s.ckl}>{TRADE_WORD[trade]} 고를 때 이 3가지를 보세요 · {ckl.items.map((x, i) => <span key={x.key}>{i ? " · " : ""}<b>{x.label}</b></span>)}{ckl.why ? <span className={s.cklWhy}>{ckl.why}</span> : null}</p>
+      {ckl?.items.length ? <p className={s.ckl}>{TRADE_WORD[trade]} 고를 때 이 3가지를 보세요 · {ckl.items.map((x, i) => <span key={x.key}>{i ? " · " : ""}<b>{x.label}</b></span>)}{ckl.why ? <span className={s.cklWhy}>{ckl.why}</span> : null}</p> : null}
       <div className={s.srt} role="group" aria-label="정렬">
         {SORTS.map(([k, l]) => <button key={k} type="button" aria-pressed={sort === k} className={sort === k ? `${s.chip} ${s.chipOn}` : s.chip} onClick={() => setSort(k)}>{l}</button>)}
       </div>
@@ -1184,7 +1184,7 @@ function VendorRows({ list, query, hi, trade, pick, pid, busy, act, onOpen }: { 
       </div>
       {shown.slice(0, all ? shown.length : 8).map((v, i) => {
         const on = hi.includes(v.vendor_id);
-        const ck = tradeChecks(trade, v);
+        const ck = tradeChecks(v);
         const dim = !passes(v, onKeys);
         const nope = stuckWhy(v.state, trade); // 담았지만 지금 못 하는 업체도 까닭을 같은 말로
         return (

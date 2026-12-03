@@ -113,6 +113,10 @@ def test_vendor_cards_states_badge_and_count(api):
     assert got["nearby"] == [] and got["nearby_sgg"] == []
     assert got["shortlist"] == {"count": 0, "left": 3}
     assert {"phone", "contact_url"}.isdisjoint(first)
+    # 공정 3가지와 업체마다 맞추는지는 계산 엔진(vendor_score) 값
+    assert [i["key"] for i in got["checklist"]["items"]] == ["estimate", "near", "many"]
+    assert first["checks"][0] == {"key": "estimate", "label": "고른 일 가견적 있음", "ok": True}
+    assert [x["ok"] for x in got["local"][2]["checks"]] == [False, False, False]
 
     assert add(api, pid, a).status_code == 201
     got = cards(api, pid)

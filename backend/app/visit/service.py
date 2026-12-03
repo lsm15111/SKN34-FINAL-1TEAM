@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
-from app.calc import deadline, slots, visit_view
+from app.calc import deadline, slots, vendor_score, visit_view
 from app.calc import rating as rating_calc
 from app.calc.floor import KIND_NAME
 from app.calc.quote_diff import percent_vs
@@ -94,6 +94,9 @@ from app.visit.schemas import (
     SlotOut,
     StateTagOut,
     VendorCardOut,
+    VendorChecklistItemOut,
+    VendorChecklistOut,
+    VendorCheckOut,
     VendorDetailOut,
     VendorListOut,
     VendorNextOut,
@@ -456,7 +459,7 @@ async def _v3_cards(
 
     def card(c: PublicCardOut, sgg: str) -> VendorCardOut:
         x, f, r = cards[c.vendor_id], facts[c.vendor_id], stars[c.vendor_id]
-        return VendorCardOut(
+        out = VendorCardOut(
             vendor_id=c.vendor_id,
             name=f.name,
             sgg=sgg,
@@ -471,13 +474,29 @@ async def _v3_cards(
             state=x.state,
             shortlisted=c.vendor_id in picked,
         )
+        out.checks = [
+            VendorCheckOut(key=k.key, label=k.label, ok=k.ok)
+            for k in vendor_score.checks(trade, out)
+        ]
+        return out
 
     return {
         "local": sort_cards((card(c, p.sgg) for c in local), sort),
         "nearby": sort_cards((card(c, sgg) for c, sgg in near), sort),
         "nearby_sgg": names,
         "shortlist": _shortlist_count(actives, live),
+        "checklist": checklist_of(trade),
     }
+
+
+def checklist_of(trade: str) -> VendorChecklistOut:
+    """그 공정에서 볼 3가지(계산 엔진 vendor_score). 업체 칸 머리 줄과 상담이 같이 쓴다."""
+    c = vendor_score.checklist(trade)
+    items = [
+        VendorChecklistItemOut(key=k, label=label)
+        for k, label in zip(c.keys, c.labels, strict=True)
+    ]
+    return VendorChecklistOut(items=items, why=c.why)
 
 
 async def choosable(s: AsyncSession, p: ProjectOut, trade: str, vendor_id: uuid.UUID) -> bool:

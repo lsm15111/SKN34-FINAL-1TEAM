@@ -99,6 +99,9 @@ class VendorListOut(BaseModel):
     )
     nearby_sgg: list[str] = Field(default=[], description="가까운 구 이름")
     shortlist: "ShortlistCountOut | None" = Field(default=None, description="담은 수 · 남은 칸")
+    checklist: "VendorChecklistOut | None" = Field(
+        default=None, description="그 공정에서 볼 3가지 (계산 엔진 vendor_score)"
+    )
 
 
 class EstimateDetailOut(EstimateOut):
@@ -154,6 +157,25 @@ class VendorDetailOut(BaseModel):
     shortlisted: bool | None = Field(default=None, description="이미 담았는지")
 
 
+CheckKey = Literal["estimate", "near", "fast", "many", "free"]
+
+
+class VendorCheckOut(BaseModel):
+    key: CheckKey
+    label: str
+    ok: bool
+
+
+class VendorChecklistItemOut(BaseModel):
+    key: CheckKey
+    label: str
+
+
+class VendorChecklistOut(BaseModel):
+    items: list[VendorChecklistItemOut]
+    why: str | None = Field(default=None, description="그 공정에서 이 3가지를 보는 까닭")
+
+
 class VendorCardOut(BaseModel):
     """v3 업체 보기 카드 한 줄 (C10 · D06). 고객 이름 · 연락처는 없다."""
 
@@ -173,6 +195,9 @@ class VendorCardOut(BaseModel):
     )
     state: CardState
     shortlisted: bool
+    checks: list[VendorCheckOut] = Field(
+        default=[], description="그 공정 3가지를 맞추는지 (계산 엔진 vendor_score)"
+    )
 
 
 class ShortlistCountOut(BaseModel):
