@@ -4,7 +4,8 @@
 - 숫자 · 날짜는 계산 엔진이 이미 만든 값만 옮긴다(표준견적서 · 공정표 · 실측 초안). 여기서 계산하지 않는다.
 - 남의 프로젝트는 기능 service가 404로 막는다(project.service.get_for). 동 · 호 · 연락처는 옮기지 않는다.
 - 부르는 함수는 B1a 계약(docs/v3/contract.md 5장)만: project.get_for · quote.standard_for(+ market_of) · schedule.plan_for ·
-  schedule.overview_for · visit.vendors_for · visit.draft_for · visit.pick_view(날짜 고르기 화면, context.ids의 실측 id).
+  schedule.overview_for · visit.vendors_for · visit.draft_for · visit.pick_view(날짜 고르기 화면, context.ids의 실측 id) ·
+  visit.shortlist_for · visit.open_days_for_customer(채팅 실측 요청).
   1단계 함수가 아직 없거나 그 칸이 비면 그 사실을 비운다
   (답은 '계산 없음' 정해 둔 글로). 업체끼리 줄 차이는 계산 엔진 함수가 생기기 전까지 넘기지 않는다(여기서 빼기 계산 안 함).
 """
@@ -31,7 +32,10 @@ from app.agent.v3.schemas import (
     VendorFacts,
     VendorRangeFact,
     VisitDraftFacts,
+    VisitFacts,
     VisitRecommendFact,
+    VisitTradeFact,
+    VisitVendorFact,
 )
 from app.agent.v3.templates import md
 from app.auth.models import User
@@ -163,6 +167,48 @@ async def vendor_facts(
         sort=sort,
         area=lst.area_name or "",
     )
+
+
+async def visit_facts(
+    s: AsyncSession, user: User, project_id: uuid.UUID, today: date
+) -> VisitFacts:
+    """채팅 실측 요청 재료: 공정마다 담은 업체 · 요청 상태, 요청할 수 있는 업체의 영업일 빈 반나절(실측을 잡을 수
+    있는 기간, calc.visit_day.span). 공휴일은 데이터(refprice.holidays)를 옮긴다. 남의 공사는 404를 올린다."""
+    from app.calc import visit_day
+    from app.project import service as project_service
+    from app.refprice.holidays import HOLIDAYS
+    from app.visit import service as visit_service
+
+    p = await project_service.get_for(s, user, project_id)
+    start, end = visit_day.span(today)
+    out = VisitFacts(
+        work_start=visit_service.work_start(p),
+        holidays={d: name for d, name in HOLIDAYS.items() if start <= d <= end},
+    )
+    for trade in [
+        t for t in ("dobae", "mokgong", "floor", "tile") if getattr(p.trades, t, None) is not None
+    ]:
+        try:
+            sl = await visit_service.shortlist_for(s, user, project_id, trade)
+        except AppError as exc:
+            if exc.status == 404:
+                raise
+            continue  # 그 공정 표준견적서가 없으면 건너뛴다
+        vendors = []
+        for x in sl.items:
+            state = "asked" if x.visit_id is not None else x.state
+            free = {}
+            if state == "ok":
+                got = await visit_service.open_days_for_customer(
+                    s, user, project_id, x.vendor_id, start, end
+                )
+                free = {d.day: list(d.halves) for d in got.days}
+            vendors.append(
+                VisitVendorFact(vendor_id=x.vendor_id, name=x.name, state=state, free=free)
+            )
+        chosen = any(x.visit_status == "chosen" for x in sl.items)
+        out.trades.append(VisitTradeFact(trade=trade, vendors=vendors, chosen=chosen))
+    return out
 
 
 def _vendor(c) -> VendorFact:

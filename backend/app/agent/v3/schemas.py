@@ -190,6 +190,29 @@ class VendorFacts(BaseModel):
     area: str = ""  # 이 집 구
 
 
+class VisitVendorFact(BaseModel):
+    """실측을 요청할 담은 업체 하나. free는 업체 영업일의 빈 반나절(visit.open_days_for_customer 값 그대로)."""
+
+    vendor_id: uuid.UUID
+    name: str
+    state: str  # ok 요청할 수 있음 · asked 살아 있는 요청이 있음 · 그 밖은 담기 카드 상태(no_estimate 등)
+    free: dict[date, list[Literal["am", "pm"]]] = {}
+
+
+class VisitTradeFact(BaseModel):
+    trade: TradeCode
+    vendors: list[VisitVendorFact] = []  # 담은 업체(담은 차례)
+    chosen: bool = False  # 업체를 확정해서 더 요청할 수 없음
+
+
+class VisitFacts(BaseModel):
+    """채팅 실측 요청 재료. chat 도구가 짧은 DB 세션으로 읽어 넘긴다(공사 공정마다)."""
+
+    trades: list[VisitTradeFact] = []
+    work_start: date | None = None  # 공사 시작 희망일(추천 칩)
+    holidays: dict[date, str] = {}  # 실측을 잡을 수 있는 기간의 공휴일
+
+
 class ProjectFacts(BaseModel):
     """에이전트에 넘기는 프로젝트 칸. 동 · 호 · 연락처는 넣지 않는다."""
 
@@ -304,7 +327,7 @@ class CompareTable(BaseModel):
 class UiCard(BaseModel):
     kind: Literal[
         "calc", "visit_draft", "open_calendar", "grade_preview", "faq", "choices", "next_step",
-        "compare", "house", "vendors", "vendor_pick", "confirm",
+        "compare", "house", "vendors", "vendor_pick", "confirm", "visit_confirm",
     ]  # fmt: skip
     title: str = ""
     text: str = ""
@@ -314,6 +337,8 @@ class UiCard(BaseModel):
     table: CompareTable | None = None
     trade: TradeCode | None = None  # vendors · vendor_pick의 공정
     vendors: list[VendorFact] = []  # 업체 목록 · 골라 준 곳(담기는 고객이 누른다)
+    # 실측 요청 확인 카드를 누른 결과(화면이 누른 카드를 잠근다)
+    result: Literal["sent", "failed", "cancelled"] | None = None
 
 
 class AskSlot(BaseModel):

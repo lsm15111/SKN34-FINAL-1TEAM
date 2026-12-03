@@ -227,9 +227,60 @@ async def _change(user, body: AiTurnIn, today: date):
     return changes.result(changes.done_lines(steps), done=True)
 
 
+async def _visit(user, body: AiTurnIn):
+    """실측 요청 확인 카드 단추. [실측 요청 보내기]만 실측 요청 서비스(visit.flow.request)로 보낸다
+    (카드를 만들 때 본 공사 rev일 때만, 공사 행을 잠근 뒤 확인). [취소]는 아무것도 쓰지 않는다.
+    상태 다툼(409) · 날짜 오류(422)는 서비스가 정한 문장으로 답하고, 남의 것(404)은 그대로 올린다."""
+    from app.agent.v3 import visits
+    from app.agent.v3.templates import VISIT
+    from app.db import SessionLocal
+    from app.project import service as project_service
+    from app.shared.clock import now_utc
+    from app.visit import flow as visit_flow
+    from app.visit import service as visit_service
+    from app.visit.schemas import VendorSlotIn, VisitCreateIn
+
+    if body.button is None or body.button.slot == visits.CANCEL:
+        return visits.result([VISIT["cancelled"]], "cancelled")
+    pid = body.context.project_id
+    if pid is None:
+        return visits.result([VISIT["no_project"]], "failed")
+    got = visits.parse(body.button.value)
+    if got is None:
+        return visits.result([VISIT["bad"]], "failed")
+    trade, vendor_id, day, half, rev = got
+    try:
+        data = VisitCreateIn(
+            trade=trade,
+            vendor_ids=[vendor_id],
+            picks=[VendorSlotIn(vendor_id=vendor_id, day=day, half=half)],
+        )
+    except ValidationError:
+        return visits.result([VISIT["bad"]], "failed")
+    now = now_utc()
+    async with SessionLocal() as s:
+        try:
+            await project_service.get_for(s, user, pid)
+            row = await project_service.lock_for_visit(s, pid)
+            await s.refresh(row, ["rev"])  # 잠근 뒤 값으로 본다
+            if row.rev != rev:
+                return visits.result([VISIT["stale"]], "failed")
+            out = await visit_flow.request(s, user, pid, data, now)
+        except AppError as exc:
+            visit_service.drop_later(s)
+            if exc.status not in (409, 422):
+                raise
+            line = VISIT["day_gone"] if exc.code == "invalid" else exc.message
+            return visits.result([line], "failed")
+        await visit_service.flush_later(s)
+    slot = visits.slot_text(day, half, visit_service.today_of(now))
+    name = out.created[0].vendor_name if out.created else ""
+    return visits.result([VISIT["sent"].format(vendor=name, slot=slot), VISIT["later"]], "sent")
+
+
 async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
     from app.agent import llm
-    from app.agent.v3 import changes, context
+    from app.agent.v3 import changes, context, visits
     from app.agent.v3.answer import KB
     from app.agent.v3.schemas import TurnContext
     from app.agent.v3.trades import BY_CODE
@@ -302,13 +353,24 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
         except SQLAlchemyError:
             return None
 
+    async def load_visit():
+        # 실측 요청 카드를 만들 때만 짧은 세션으로 읽는다(남의 공사는 위에서 404)
+        try:
+            async with SessionLocal() as s:
+                return await tools.visit_facts(s, user, body.context.project_id, today)
+        except (SQLAlchemyError, AppError):
+            return None
+
     if body.button is not None and body.button.slot in (changes.APPLY, changes.CANCEL):
         res = fixed_turn(await _change(user, body, today), ctx, [body.button.slot], memo)
+    elif body.button is not None and body.button.slot in (visits.SEND, visits.CANCEL):
+        res = fixed_turn(await _visit(user, body), ctx, [body.button.slot], memo)
     else:
         res = await run_turn(
             body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
             load_vectors=load_vectors if vector_versions and ix.items else None, history=history,
             memo=memo, load_vendors=load_vendors if facts is not None else None,
+            load_visit=load_visit if facts is not None else None,
         )  # fmt: skip
     ans = res.answer
     chat_id, new_rev = body.chat_id, None

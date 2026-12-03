@@ -29,6 +29,7 @@ from app.agent.v3 import (
     orchestrator,
     policy,
     templates,
+    visits,
 )
 from app.agent.v3 import gate as gate_mod
 from app.agent.v3.answer import KB, T_HIGH, Part, Task, calc_box, next_card, with_whole_total
@@ -257,9 +258,10 @@ async def _app_turn(
     brief: tuple[str, ...],
     *,
     cant: bool = False,
+    visit: visits.VisitLookup | None = None,
 ) -> TurnResult:
-    """앱 일만 있는 말: 담당 · 글 다시 쓰기 없이 정해 둔 글과 업체 카드로 답한다."""
-    part = await apps.answer(found, facts, load)
+    """앱 일만 있는 말: 담당 · 글 다시 쓰기 없이 정해 둔 글과 업체 · 확인 카드로 답한다."""
+    part = await apps.answer(found, facts, load, today=ctx.today, visit=visit)
     if cant:
         line = templates.SOCIAL["do_for_me"]
         part.add(templates.section([line], route="guide"), f"{line}\n{templates.ALLOWED}")
@@ -480,13 +482,14 @@ async def run_turn(
     history: list[Turn] | None = None,
     memo: tuple[str, ...] = (),
     load_vendors: apps.VendorLookup | None = None,
+    load_visit: visits.VisitLookup | None = None,
 ) -> TurnResult:
     until = asyncio.get_running_loop().time() + TURN_SECONDS
     masked = check.mask(text or "").strip()[:TEXT_MAX]
     if button is not None and button.slot in apps.BY_SLOT:  # 앱 일 단추는 관문 · 문맥 해석 없이
         found = (apps.from_button(apps.BY_SLOT[button.slot], button.trade, button.value),)
         g = GateResult(route="guide", confidence=None, source="button")
-        return await _app_turn(found, g, ctx, facts, load_vendors, memo)
+        return await _app_turn(found, g, ctx, facts, load_vendors, memo, visit=load_visit)
     customer = masked  # 문맥 해석이 풀어 쓰기 전의 고객 말
     ignored = gate_mod.ignore_words(facts)
     has_project = facts is not None
@@ -499,10 +502,17 @@ async def run_turn(
         )  # fmt: skip
     if read is not None and read.alone:  # 지금 위험한 말이면 문맥 해석이 앱 일로 두지 않아요
         return await _app_turn(
-            read.apps, read.gate, ctx, facts, load_vendors, read.brief, cant=read.cant
-        )
+            read.apps, read.gate, ctx, facts, load_vendors, read.brief, cant=read.cant,
+            visit=load_visit,
+        )  # fmt: skip
     hurry = bool(hazard.notices(customer))  # 해석이 없으면 위험은 낱말로 봐요
-    wish = None if read is not None or button is not None or hurry else changes.asked(masked)
+    rule = read is None and button is None and not hurry
+    if rule and (want := visits.asked(masked)) is not None:
+        # 문맥 해석이 없어도 분명한 실측 요청 부탁은 확인 카드로(대신 못 한다고 하지 않아요)
+        found = (apps.App(visits.KIND, tuple(trades_in(masked)), visit=want),)
+        g = GateResult(route="guide", confidence=None, source="rule")
+        return await _app_turn(found, g, ctx, facts, load_vendors, memo, visit=load_visit)
+    wish = changes.asked(masked) if rule else None
     if wish is not None:
         # 문맥 해석이 없어도 분명한 공사 바꾸기 부탁은 확인 카드로(대신 못 한다고 하지 않아요)
         found = (apps.App(changes.KIND, wish.named, wish=wish),)
@@ -717,7 +727,7 @@ async def run_turn(
         if not (a.kind == "vendors" and shown and set(a.trades or shown) <= shown)
     )
     if more:  # 담당 답 뒤에 앱 일 답(다시 쓰지 않는다)
-        extra = await apps.answer(more, facts, load_vendors)
+        extra = await apps.answer(more, facts, load_vendors, today=ctx.today, visit=load_visit)
         part.sections += extra.sections
         part.cards += extra.cards
         part.dropped += extra.dropped

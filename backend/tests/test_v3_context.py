@@ -649,3 +649,27 @@ def test_app_asks_with_danger_get_only_safety(reads, monkeypatch):
     _read_as(monkeypatch, got)
     r = asyncio.run(turn.run_turn(said, CTX, kb=KB, facts=None))
     assert r.answer.trace.parts == ["safety"] and not r.answer.cards
+
+
+def test_visit_words_open_the_visit_card_with_the_customer_words(reads):
+    from app.agent.v3 import visits
+
+    text = "결도배에 다음 주 토요일 오전으로 실측 요청해 줘"
+    said = "결도배에 12월 12일 오후로 실측을 요청해 주세요"
+    r = reads(out("new", said, ("request_visit", ["dobae"])), text=text)
+    assert r.alone and r.gate.route == "guide"
+    app = r.apps[0]
+    assert (app.kind, app.trades) == (visits.KIND, ("dobae",))
+    # 날짜 말 · 반나절은 고객 말에서만(풀어 쓴 글의 날짜 · 반나절은 쓰지 않는다)
+    assert (app.visit.when, app.visit.half) == (visits.when_of(text), "am")
+    assert said in app.visit.said  # 업체 이름은 풀어 쓴 글에서도 찾는다
+
+
+def test_visit_words_read_as_do_for_me_still_get_the_card(reads):
+    from app.agent.v3 import visits
+
+    r = reads(out("new", "", ("do_for_me", [])), text="도배 실측 잡아 줘")
+    assert r.alone and not r.social and r.apps[0].kind == visits.KIND
+    assert r.apps[0].trades == ("dobae",)
+    r = reads(out("new", "", ("do_for_me", [])), text="실측 일정 요청 초안 만들어 줘")
+    assert not any(a.kind == visits.KIND for a in r.apps)

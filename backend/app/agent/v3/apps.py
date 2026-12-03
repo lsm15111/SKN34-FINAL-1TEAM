@@ -1,4 +1,5 @@
-"""앱이 하는 일의 답: 이 집 업체 목록 보기 · 담을 업체 골라 주기 · 내 공사 바꾸기 확인 카드(changes).
+"""앱이 하는 일의 답: 이 집 업체 목록 보기 · 담을 업체 골라 주기 · 내 공사 바꾸기 확인 카드(changes) ·
+실측 요청 확인 카드(visits).
 
 - 업체 값은 chat 도구가 짧은 DB 세션으로 읽어 넘긴다(VendorFacts). 골라 주는 차례는 계산 엔진(vendor_score.pick).
 - 목록 차례(리뷰 · 별점 · 답 빠른 순 · 가견적)와 지역은 고객 말에서 정해 둔 꼴로 읽는다.
@@ -10,18 +11,19 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date
 from typing import get_args
 
-from app.agent.v3 import changes, templates
+from app.agent.v3 import changes, templates, visits
 from app.agent.v3.answer import Part
 from app.agent.v3.schemas import Choice, ProjectFacts, UiCard, VendorFact, VendorFacts, VendorSort
 from app.agent.v3.trades import BY_CODE
 from app.shared.regions import SGG
 
 LISTS = ("vendors", "pick_vendors")
-KINDS = (*LISTS, changes.KIND)
+KINDS = (*LISTS, changes.KIND, visits.KIND)
 # 단추로 다시 부를 때 Button.slot에 싣는다(관문 · 문맥 해석을 건너뛴다). 바꾸기는 확인 카드 단추로만
-SLOT = {k: f"app.{k}" for k in LISTS}
+SLOT = {**{k: f"app.{k}" for k in LISTS}, visits.KIND: visits.SLOT}
 BY_SLOT = {v: k for k, v in SLOT.items()}
 SHOW = 3  # 목록 카드에 보일 곳 · 담기 자리(공정마다 3곳)
 SORTS: tuple[str, ...] = get_args(VendorSort)
@@ -58,6 +60,7 @@ class App:
     sort: VendorSort = "estimate"
     area: str = ""  # 시 · 군 · 구 이름(AREAS)
     wish: changes.Wish | None = None  # 내 공사 바꾸기: 고객 말에서 읽은 바꿀 것
+    visit: visits.Wish | None = None  # 실측 요청: 고객 말 · 칩에서 읽은 것
 
     def value(self) -> str:
         """공정을 되물을 때 단추 값에 차례 · 지역을 싣는다."""
@@ -65,6 +68,8 @@ class App:
 
 
 def from_button(kind: str, trade: str | None, value: str | None) -> App:
+    if kind == visits.KIND:
+        return App(kind, (trade,) if trade else (), visit=visits.from_value(value))
     sort, _, area = (value or "").partition("|")
     return App(
         kind,
@@ -136,11 +141,19 @@ def _all(trade: str) -> Choice:
 
 
 async def answer(
-    apps: Sequence[App], facts: ProjectFacts | None, load: VendorLookup | None
+    apps: Sequence[App],
+    facts: ProjectFacts | None,
+    load: VendorLookup | None,
+    *,
+    today: date | None = None,
+    visit: visits.VisitLookup | None = None,
 ) -> Part:
     part = Part(route="guide")
     for app in dict.fromkeys(apps):
-        await _one(part, app, facts, load)
+        if app.kind == visits.KIND:
+            await visits.answer(part, app.visit or visits.Wish(), app.trades, facts, visit, today)
+        else:
+            await _one(part, app, facts, load)
     return part
 
 
