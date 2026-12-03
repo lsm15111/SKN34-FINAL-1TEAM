@@ -10,6 +10,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import date
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import ValidationError
 from redis.exceptions import RedisError
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.schemas import HISTORY_LIMIT, Intent, IntentLabel, Turn
 from app.agent.v3.check import mask
+from app.agent.v3.schemas import Button
 from app.chat import repository
 from app.chat.models import Chat
 from app.chat.schemas import (
@@ -75,14 +77,46 @@ async def save_turn(
     """한 턴을 저장하고 새 rev를 돌려준다.
 
     rev: get_for() 때 본 번호표. 그사이 다른 질문이 먼저 저장했으면 아무것도 쓰지 않고 409.
-    순서: 번호표 확인 · 올리기(조건부 UPDATE) → 질문 · 답 두 줄 → commit. 한 트랜잭션이다.
+    순서: 번호표 확인 · 올리기(대화 행 잠금) → 질문 · 답 두 줄 → commit. 한 트랜잭션이다.
     """
-    if not await repository.bump_rev(s, user_id, chat_id, rev, waiting):
+    turn = await repository.bump_rev(s, user_id, chat_id, rev, waiting)
+    if turn is None:
         await s.rollback()
         raise AppError(409, "conflict", CONFLICT)
-    repository.add_turn(s, chat_id, rev, question, answer, intent.model_dump() if intent else None)
+    repository.add_turn(s, chat_id, turn, question, answer, intent.model_dump() if intent else None)
     await s.commit()
-    return rev + 1
+    return turn + 1
+
+
+async def add_notice(
+    s: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    project_id: uuid.UUID,
+    kind: str,
+    text: str,
+    link: str | None,
+    action_label: str | None,
+    follow_prompt: str | None,
+) -> uuid.UUID | None:
+    """주요 일 알림 한 줄을 그 공사의 가장 최근 AI 대화에 답 줄로 남긴다(대화가 없으면 만든다).
+    부르는 쪽 트랜잭션에서 쓰고 commit은 하지 않는다. 공사 주인이 아니면 쓰지 않는다(None).
+    돌려주는 값: 남긴 대화 id."""
+    if not await repository.owns_project(s, user_id, project_id):
+        return None
+    chat = await repository.latest_chat(s, user_id, project_id)
+    if chat is None:
+        chat = await repository.insert_chat(s, user_id, project_id)
+    await repository.add_notice(
+        s,
+        chat.id,
+        kind=kind,
+        text=text,
+        link=link,
+        action_label=action_label,
+        follow_prompt=follow_prompt,
+    )
+    return chat.id
 
 
 # ---- v3 AI 칸 (/ai/*). 한 턴: 짧은 세션으로 열기 · 사실 읽기 → 에이전트(세션 없음) → 새 세션으로 저장 ----
@@ -309,8 +343,9 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
             if body.context.project_id and chat.project_id not in (None, body.context.project_id):
                 raise AppError(404, "not_found", NOT_FOUND)
             if settings.agent_context and ai_mode == "llm":
-                # 저장마다 rev가 1 오르고 줄이 둘 쌓인다
-                history = await recent(s, chat, context.window(2 * (chat.rev - 1)))
+                # 질문 턴은 두 줄, 알림은 한 줄씩이라 rev가 아니라 줄 수로 창을 정한다
+                n = await repository.count_messages(s, chat.id)
+                history = await recent(s, chat, context.window(n))
                 memo = tuple(chat.memo or ())
         if body.context.project_id is not None:
             facts = await tools.project_facts(
@@ -388,16 +423,17 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
                 chat_id = (await repository.insert_chat(s, user.id, project_id=pid)).id
             elif pid is not None:
                 await repository.set_project(s, user.id, chat_id, pid)
-            if not await repository.bump_rev(
+            turn = await repository.bump_rev(
                 s, user.id, chat_id, rev, "trade" if res.waiting else None
-            ):
+            )
+            if turn is None:
                 await s.rollback()
                 raise AppError(409, "conflict", CONFLICT)
-            repository.add_turn(s, chat_id, rev, mask(body.text), ans.plain(), intent)
+            repository.add_turn(s, chat_id, turn, mask(body.text), ans.plain(), intent)
             if res.brief != memo:
                 await repository.set_memo(s, user.id, chat_id, list(res.brief))
             await s.commit()
-        new_rev = rev + 1
+        new_rev = turn + 1
         await _set_json(_key("wait", str(chat_id)), res.waiting, WAIT_TTL)
     out = AiTurnOut(
         chat_id=chat_id, rev=new_rev, mode=ctx.mode, route=ans.trace.route, answer=_public(ans)
@@ -426,8 +462,31 @@ async def ai_thread(s: AsyncSession, user, chat_id: uuid.UUID) -> AiThreadDetail
     return AiThreadDetailOut(
         chat_id=chat.id,
         rev=chat.rev,
-        messages=[AiMessageOut(role=m.role, text=m.text, turn=m.turn) for m in rows],
+        messages=[
+            AiMessageOut(
+                role=m.role,
+                text=m.text,
+                turn=m.turn,
+                notice_kind=m.notice_kind,
+                link=m.link,
+                action_label=m.action_label,
+                follow_prompt=m.follow_prompt,
+                follow_button=_follow_button(m.follow_prompt, m.link),
+            )
+            for m in rows
+        ],
     )
+
+
+def _follow_button(follow: str | None, link: str | None) -> Button | None:
+    """알림 줄 이어 묻기는 바로 가기 공종의 업체 목록 앱 일로 보낸다(관문 · 문맥 해석을 건너뛴다)."""
+    from app.agent.v3 import apps
+    from app.agent.v3.trades import BY_CODE
+
+    trade = parse_qs(urlsplit(link or "").query).get("trade", [""])[0]
+    if not follow or trade not in BY_CODE:
+        return None
+    return Button(route="guide", trade=trade, slot=apps.SLOT["vendors"])
 
 
 async def faq(ip: str) -> list[AiFaqOut]:

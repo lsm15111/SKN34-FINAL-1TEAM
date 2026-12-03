@@ -89,6 +89,13 @@ class AiMessageOut(BaseModel):
     role: Literal["user", "assistant"]
     text: str
     turn: int
+    # 주요 일 알림 줄일 때만(답 줄 하나). link는 앱 안 경로, follow_prompt는 누르면 바로 묻는 말
+    notice_kind: str | None = None
+    link: str | None = None
+    action_label: str | None = None
+    follow_prompt: str | None = None
+    # follow_prompt와 같이 보내는 단추(그 공종 업체 목록 앱 일). LLM 없이도 같은 답이 나온다
+    follow_button: Button | None = None
 
 
 class AiThreadDetailOut(BaseModel):

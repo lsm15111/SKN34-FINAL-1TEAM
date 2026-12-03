@@ -11,6 +11,7 @@
 
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import parse_qs, urlsplit
 
 Who = Literal["customer", "vendor", "admin", "any"]
 
@@ -172,3 +173,48 @@ def work_name(sgg: str | None, emd: str | None, trade: str) -> str:
     고객 이름 · 연락처 · 아파트 이름 · 동호수는 넣지 않는다. 실측(visit) · 공사(schedule) 알림이 같이 쓴다."""
     place = " ".join(x for x in (sgg, emd) if x)
     return f"{place} {TRADE_NAME.get(trade, trade)}".strip()
+
+
+@dataclass(frozen=True)
+class ChatNotice:
+    action: str  # 바로 가기 단추 글
+    # 누르면 AI에 그 공종 업체 목록을 묻는 말 꼴({trade}만 넣는다, 업체 목록 앱 단추와 같이 간다). 비우면 단추 하나
+    follow: str = ""
+
+
+# 고객이 할 일이 생기는 주요 일만 그 공사 AI 대화에도 한 줄 남긴다(notify.service.add).
+CHAT_KINDS: dict[str, ChatNotice] = {
+    "visit_offered": ChatNotice("날짜 고르기"),
+    "visit_booked": ChatNotice("실측 일정 보기"),
+    "visit_proposed": ChatNotice("제안한 날 보기"),
+    "visit_hold_released": ChatNotice("날짜 다시 고르기"),
+    "visit_declined": ChatNotice("실측 요청 보기", "다른 {trade} 업체 찾아 줘"),
+    "visit_reply_expired": ChatNotice("실측 요청 보기", "다른 {trade} 업체 찾아 줘"),
+    "quote_sent": ChatNotice("견적서 확인하기"),
+    "quote_resent": ChatNotice("견적서 확인하기"),
+    "dates_proposed": ChatNotice("공사 날짜 보기"),
+    "extra_added": ChatNotice("추가 금액 보기"),
+    "work_done": ChatNotice("공사 끝 확인하기"),
+}
+
+
+@dataclass(frozen=True)
+class ChatLine:
+    text: str
+    link: str
+    action: str
+    follow: str | None
+
+
+def chat_line(kind: str, body: str, link: str) -> ChatLine | None:
+    """알림 본문 · 링크로 AI 대화 알림 줄을 만든다. 공종은 링크의 trade 값에서 읽어 맨 앞에 둔다
+    ('도배 · 마루와벽이 실측 견적서를 보냈어요'). 본문 끝의 ' · 도배'는 앞으로 옮긴 것이라 뺀다.
+    본문은 코드가 만든 알림 글이다(업체가 쓴 이유 · 메모는 들어 있지 않다)."""
+    spec = CHAT_KINDS.get(kind)
+    trade = parse_qs(urlsplit(link).query).get("trade", [""])[0]
+    name = TRADE_NAME.get(trade)
+    if spec is None or name is None or not link.startswith("/projects/"):
+        return None
+    text = body.removesuffix(f" · {name}")
+    follow = spec.follow.format(trade=name) if spec.follow else None
+    return ChatLine(text=f"{name} · {text}", link=link, action=spec.action, follow=follow)

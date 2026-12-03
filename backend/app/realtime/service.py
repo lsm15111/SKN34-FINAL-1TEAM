@@ -31,9 +31,9 @@ from app.shared import ratelimit
 
 log = logging.getLogger(__name__)
 
-Event = Literal["msg", "read", "notif", "state", "resync"]
+Event = Literal["msg", "read", "notif", "state", "resync", "ai_notice"]
 StateKind = Literal["visit", "deal", "quote", "extra", "review", "vendor_app", "thread"]
-EVENTS: tuple[str, ...] = ("msg", "read", "notif", "state", "resync")
+EVENTS: tuple[str, ...] = ("msg", "read", "notif", "state", "resync", "ai_notice")
 MAXLEN = 500
 TTL_SECONDS = 7 * 86400
 
@@ -61,7 +61,8 @@ async def push(user_ids: Iterable[uuid.UUID | None], event: Event, data: dict) -
     """사람마다 줄기에 이벤트 하나를 더한다. 돌려주는 값: 넣은 사람 수 (Redis가 안 되면 0).
 
     data 예: msg {"thread_id", "seq"} · read {"thread_id", "seq"} · notif {"unread"} ·
-    state {"kind", "project_id", "id"} · resync {}. 값은 JSON으로 바뀌는 것(문자열 id · 정수)만.
+    state {"kind", "project_id", "id"} · resync {} · ai_notice {"chat_id", "project_id", "kind"}.
+    값은 JSON으로 바뀌는 것(문자열 id · 정수)만.
     """
     if event not in EVENTS:
         raise ValueError(f"알 수 없는 이벤트: {event}")

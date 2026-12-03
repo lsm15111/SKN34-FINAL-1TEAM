@@ -2,10 +2,11 @@
 
 import uuid
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.models import Chat, ChatMessage
+from app.project.models import Project
 
 
 async def insert_chat(
@@ -35,19 +36,99 @@ async def recent_messages(s: AsyncSession, chat_id: uuid.UUID, limit: int) -> li
     return list(reversed(rows.all()))
 
 
+async def count_messages(s: AsyncSession, chat_id: uuid.UUID) -> int:
+    return int(
+        await s.scalar(
+            select(func.count()).select_from(ChatMessage).where(ChatMessage.chat_id == chat_id)
+        )
+        or 0
+    )
+
+
 async def bump_rev(
     s: AsyncSession, user_id: uuid.UUID, chat_id: uuid.UUID, rev: int, waiting: str | None
-) -> bool:
-    """번호표가 시작할 때 본 rev 그대로일 때만 1 올리고 waiting을 덮어쓴다. 됐으면 True.
+) -> int | None:
+    """번호표를 1 올리고 waiting을 덮어쓴다. 돌려주는 값: 이번 턴 번호(올리기 전 rev).
 
-    조건부 UPDATE 한 번이라, 두 요청이 동시에 와도 한쪽만 1행을 바꾼다.
+    시작할 때 본 rev 뒤로 다른 질문이 먼저 저장됐으면 아무것도 바꾸지 않고 None.
+    그사이 알림 줄만 쌓였으면(알림마다 rev 1) 지금 번호로 이어 저장한다.
+    대화 행을 잠그고 보므로, 두 요청이 동시에 와도 한쪽만 이 번호로 저장한다.
     """
-    res = await s.execute(
-        update(Chat)
-        .where(Chat.id == chat_id, Chat.user_id == user_id, Chat.rev == rev)
-        .values(rev=rev + 1, waiting=waiting, updated_at=func.now())
+    cur = await s.scalar(
+        select(Chat.rev).where(Chat.id == chat_id, Chat.user_id == user_id).with_for_update()
     )
-    return res.rowcount == 1
+    if cur is None or cur < rev:
+        return None
+    if cur > rev:
+        notices = await s.scalar(
+            select(func.count())
+            .select_from(ChatMessage)
+            .where(
+                ChatMessage.chat_id == chat_id,
+                ChatMessage.turn >= rev,
+                ChatMessage.notice_kind.is_not(None),
+            )
+        )
+        if notices != cur - rev:
+            return None
+    await s.execute(
+        update(Chat)
+        .where(Chat.id == chat_id)
+        .values(rev=cur + 1, waiting=waiting, updated_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    return cur
+
+
+async def owns_project(s: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+    """공사 주인인지(공사 표는 읽기만)."""
+    q = exists().where(Project.id == project_id, Project.owner_id == user_id)
+    return bool(await s.scalar(select(q)))
+
+
+async def latest_chat(s: AsyncSession, user_id: uuid.UUID, project_id: uuid.UUID) -> Chat | None:
+    return await s.scalar(
+        select(Chat)
+        .where(Chat.user_id == user_id, Chat.project_id == project_id)
+        .order_by(Chat.updated_at.desc())
+        .limit(1)
+    )
+
+
+async def add_notice(
+    s: AsyncSession,
+    chat_id: uuid.UUID,
+    *,
+    kind: str,
+    text: str,
+    link: str | None,
+    action_label: str | None,
+    follow_prompt: str | None,
+) -> int:
+    """알림 줄 하나. 번호표를 1 올리고(원자적 UPDATE) 올리기 전 번호를 이 줄의 turn으로 쓴다
+    (질문 턴도 올리기 전 번호를 쓰므로 다음 질문 줄과 겹치지 않는다). 돌려주는 값: turn."""
+    rev = await s.scalar(
+        update(Chat)
+        .where(Chat.id == chat_id)
+        .values(rev=Chat.rev + 1, updated_at=func.now())
+        .returning(Chat.rev)
+        .execution_options(synchronize_session=False)
+    )
+    turn = int(rev) - 1
+    s.add(
+        ChatMessage(
+            chat_id=chat_id,
+            turn=turn,
+            role="assistant",
+            text=text,
+            notice_kind=kind,
+            link=link,
+            action_label=action_label,
+            follow_prompt=follow_prompt,
+        )
+    )
+    await s.flush()
+    return turn
 
 
 async def set_memo(

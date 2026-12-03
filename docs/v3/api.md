@@ -116,7 +116,7 @@
 
 | 메서드 · 경로 | 응답 | 규칙 |
 | --- | --- | --- |
-| **새로** `GET /stream` | `text/event-stream`. 처음 `event: ready`, 이어서 `msg` · `read` · `notif` · `state` · `resync`. `id:` = 줄기 id, 15초 `: ping`, `retry: 5000` | 로그인 필요(401이면 브라우저가 다시 잇지 않아요). `Last-Event-ID`부터 이어 보내요. 사용자마다 동시 5줄기. 60초마다 세션 다시 확인. 머리 `Cache-Control: no-cache, no-transform` |
+| **새로** `GET /stream` | `text/event-stream`. 처음 `event: ready`, 이어서 `msg` · `read` · `notif` · `state` · `resync` · `ai_notice`. `id:` = 줄기 id, 15초 `: ping`, `retry: 5000` | 로그인 필요(401이면 브라우저가 다시 잇지 않아요). `Last-Event-ID`부터 이어 보내요. 사용자마다 동시 5줄기. 60초마다 세션 다시 확인. 머리 `Cache-Control: no-cache, no-transform` |
 
 이벤트 몸통(모두 JSON, 개인정보 없음):
 
@@ -126,6 +126,7 @@ read   {"thread_id": "…", "seq": 12}
 notif  {"unread": 3}
 state  {"kind": "visit|deal|quote|extra|review|vendor_app", "project_id": "…"|null, "id": "…"}
 resync {}
+ai_notice {"chat_id": "…", "project_id": "…", "kind": "quote_sent"}
 ```
 
 ## 9. 알림 (지금 그대로 + 실시간)
@@ -208,6 +209,7 @@ resync {}
 | **새로** `GET /ai/threads?project_id=` | 고객 | 같은 공사 AI 대화(F7 A) |
 
 - 사용자 · 프로젝트는 세션으로 고정, 카드의 숫자는 계산 엔진 값, AI는 쓰기 · 확정을 하지 않아요. 지금 `/v2/ask*`는 v3 화면이 옮겨 가면 지워요(B5).
+- 고객이 할 일이 생기는 주요 알림(`notify.catalog.CHAT_KINDS`)은 그 공사의 가장 최근 AI 대화에 답 줄 하나로도 남아요(없으면 대화를 만들어요). `GET /ai/threads/{chat_id}`의 그 줄에는 `notice_kind` · `link`(앱 안 경로) · `action_label` · `follow_prompt`(누르면 바로 물을 말) · `follow_button`(그 말과 같이 보내는 업체 목록 앱 단추, LLM 없이도 같은 답)이 있어요. 글 · 단추는 코드가 정한 것만 쓰고 업체가 쓴 말은 넣지 않아요. 남긴 뒤 commit이 끝나면 `ai_notice`가 가요.
 
 ## 17. 바뀌는 지금 엔드포인트 요약
 

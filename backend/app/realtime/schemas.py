@@ -38,6 +38,14 @@ class StreamResyncOut(BaseModel):
     """event: resync — 놓친 것이 잘렸어요. 화면은 모두 다시 읽는다"""
 
 
+class StreamAiNoticeOut(BaseModel):
+    """event: ai_notice — 그 공사 AI 대화에 알림 줄이 생겼어요. 열린 대화면 다시 읽는다"""
+
+    chat_id: uuid.UUID
+    project_id: uuid.UUID
+    kind: str
+
+
 class StreamEventsDoc(BaseModel):
     """OpenAPI 문서용: text/event-stream으로 오는 이벤트 이름 → data 몸통.
     처음 `event: ready`, 15초마다 `: ping`, `retry: 5000`, `id:` = 줄기 id(Last-Event-ID로 이어 받음)."""
@@ -48,3 +56,4 @@ class StreamEventsDoc(BaseModel):
     notif: StreamNotifOut
     state: StreamStateOut
     resync: StreamResyncOut
+    ai_notice: StreamAiNoticeOut

@@ -2899,6 +2899,15 @@ export interface components {
             text: string;
             /** Turn */
             turn: number;
+            /** Notice Kind */
+            notice_kind?: string | null;
+            /** Link */
+            link?: string | null;
+            /** Action Label */
+            action_label?: string | null;
+            /** Follow Prompt */
+            follow_prompt?: string | null;
+            follow_button?: components["schemas"]["Button"] | null;
         };
         /** AiSource */
         AiSource: {
@@ -8189,6 +8198,24 @@ export interface components {
             count: number | null;
         };
         /**
+         * StreamAiNoticeOut
+         * @description event: ai_notice — 그 공사 AI 대화에 알림 줄이 생겼어요. 열린 대화면 다시 읽는다
+         */
+        StreamAiNoticeOut: {
+            /**
+             * Chat Id
+             * Format: uuid
+             */
+            chat_id: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Kind */
+            kind: string;
+        };
+        /**
          * StreamEventsDoc
          * @description OpenAPI 문서용: text/event-stream으로 오는 이벤트 이름 → data 몸통.
          *     처음 `event: ready`, 15초마다 `: ping`, `retry: 5000`, `id:` = 줄기 id(Last-Event-ID로 이어 받음).
@@ -8206,6 +8233,7 @@ export interface components {
             notif: components["schemas"]["StreamNotifOut"];
             state: components["schemas"]["StreamStateOut"];
             resync: components["schemas"]["StreamResyncOut"];
+            ai_notice: components["schemas"]["StreamAiNoticeOut"];
         };
         /**
          * StreamMsgOut

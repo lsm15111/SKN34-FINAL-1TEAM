@@ -60,6 +60,7 @@ class ChatMessage(Base):
 
     관문 결과(라벨 · 신뢰도 · 출처)는 고객 질문 줄에만 남긴다. 의도 분류 재평가 재료.
     신뢰도는 분류기가 잰 값만 적고, 문맥 해석(context)처럼 재지 않은 길은 비운다.
+    알림 줄(notice_kind)은 답 줄 하나만 제 turn으로 쌓인다(chat.service.add_notice).
     """
 
     __tablename__ = "chat_messages"
@@ -81,6 +82,13 @@ class ChatMessage(Base):
             "intent_source is null or intent_source in ('rule', 'model', 'jev', 'button', 'context')",
             name="intent_source",
         ),
+        CheckConstraint(
+            "notice_kind is null or (role = 'assistant' and notice_kind ~ '^[a-z_]+$')",
+            name="notice_kind",
+        ),
+        # 바로 가기는 앱 안 경로만('//' 다른 사이트 주소 막기), 단추 글과 함께
+        CheckConstraint("link is null or link ~ '^/[^/]'", name="link"),
+        CheckConstraint("(link is null) = (action_label is null)", name="link_label"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid7)
@@ -91,4 +99,9 @@ class ChatMessage(Base):
     intent_label: Mapped[str | None] = mapped_column(String(30))
     intent_confidence: Mapped[float | None] = mapped_column(Float)
     intent_source: Mapped[str | None] = mapped_column(String(10))
+    # v3 (0047): 주요 일 알림 줄(notify.catalog.CHAT_KINDS). 글 · 단추는 코드가 정한 것만
+    notice_kind: Mapped[str | None] = mapped_column(String(30))
+    link: Mapped[str | None] = mapped_column(String(300))
+    action_label: Mapped[str | None] = mapped_column(String(30))
+    follow_prompt: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
