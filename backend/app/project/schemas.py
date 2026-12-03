@@ -392,6 +392,19 @@ class HomeInfoOut(BaseModel):
     title: str | None = None
 
 
+class HomeChange(BaseModel):
+    """채팅 확인 카드에서 고객이 [적용하기]를 누른 바꿀 것. 비운 칸은 지금 그대로."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    area_m2: Decimal | None = Field(default=None, gt=10, lt=400, decimal_places=1)
+    area_basis: Literal["supply", "exclusive"] | None = None
+    add_dobae: DobaeGrade | None = None  # 도배를 더하거나 벽지를 바꿈
+    add_floor: FloorKind | None = None  # 바닥을 더하거나 바닥재를 바꿈
+    add_mokgong: list[MokItem] = Field(default=[], max_length=4)
+    drop: list[Literal["dobae", "floor", "mokgong"]] = Field(default=[], max_length=3)
+
+
 class EmdOut(BaseModel):
     """읍면동 한 줄 (B6 자료)"""
 

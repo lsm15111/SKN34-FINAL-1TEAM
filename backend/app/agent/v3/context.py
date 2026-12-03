@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from app.agent import llm
 from app.agent.schemas import Turn
-from app.agent.v3 import check, policy
+from app.agent.v3 import changes, check, policy
 from app.agent.v3.apps import KINDS as APP_KINDS
 from app.agent.v3.apps import App, area_of, sort_of
 from app.agent.v3.gate import NEED_PROJECT, parts_of
@@ -27,7 +27,7 @@ from app.agent.v3.schemas import TEXT_MAX, GateResult, PolicyFlag, Route, View
 from app.agent.v3.trades import BY_CODE, TRADE_CODES
 from app.knowledge import bm25
 
-VERSION = "context_v6"
+VERSION = "context_v7"
 PROMPT = Path(__file__).with_name("prompts") / f"{VERSION}.md"
 MAX_SECONDS = 8  # 작은 모델이 느리면 3~6초. 넘으면 관문이 정한다
 # 지난 줄 상한. 고객 말은 모두, 답은 마지막 ANSWERS개만 ANSWER_TEXT자 · 그 앞은 ANSWER_HEAD자
@@ -49,7 +49,7 @@ class Ask(BaseModel):
     text: str
     route: Literal[
         "trade", "guide", "quote_explanation", "schedule", "do_for_me", "out_of_scope", "ask_back",
-        "vendors", "pick_vendors",
+        "vendors", "pick_vendors", "change_project",
     ]  # fmt: skip
     trades: list[Literal[tuple(TRADE_CODES)]]  # type: ignore[valid-type]
 
@@ -87,7 +87,7 @@ class Read:
     brief: tuple[str, ...] = ()  # 고객 사정 메모(고객 말로 확인한 줄만)
     own: bool = False  # asks가 고객 말 그대로인지(새 질문)
     danger: tuple[str, ...] = ()  # 지금 겪는 위험. 있으면 안전 글만 답한다
-    apps: tuple[App, ...] = ()  # 앱이 하는 일(업체 목록 · 골라 주기)
+    apps: tuple[App, ...] = ()  # 앱이 하는 일(업체 목록 · 골라 주기 · 내 공사 바꾸기)
     cant: bool = False  # 앱 일과 함께 대신 못 하는 부탁(연락 · 결제 등)도 했는지
     alone: bool = False  # 앱 일만 있는 말(담당을 부르지 않는다)
 
@@ -230,7 +230,13 @@ async def read(
     if out.danger:  # 길 · 물음과 상관없이 안전 글만 답한다
         g = GateResult(route="guide", policy=flags, confidence=None, source="context")
         return Read(text, g, brief=brief, danger=tuple(dict.fromkeys(out.danger)))
-    if fixed := _fixed(out, flags):
+    fixed = _fixed(out, flags)
+    if fixed == "do_for_me" and (wish := changes.asked(text)) is not None:
+        # 공사 정보 바꾸기는 대신 해 주는 일이 아니에요: 확인 카드로
+        g = GateResult(route="guide", policy=flags, confidence=None, source="context")
+        apps = (App(changes.KIND, wish.named, wish=wish),)
+        return Read(text, g, brief=brief, apps=apps, alone=True)
+    if fixed:
         route: Route = "out_of_scope" if fixed == "do_for_me" else "guide"
         g = GateResult(route=route, policy=flags, confidence=None, source="context")
         return Read(text, g, fixed, brief=brief)
@@ -240,9 +246,11 @@ async def read(
             confidence=None, source="waiting",
         )  # fmt: skip
         return Read(option_of(waiting, text), g, brief=brief)
-    # 업체 차례 · 지역은 고객 말에서 정해 둔 꼴로만 읽는다
+    # 업체 차례 · 지역과 바꿀 공사 칸은 고객 말에서 정해 둔 꼴로만 읽는다
     apps = tuple(
-        App(a.route, tuple(a.trades), sort=sort_of(text), area=area_of(text))
+        App(a.route, tuple(a.trades), wish=changes.wish_of(text))
+        if a.route == changes.KIND
+        else App(a.route, tuple(a.trades), sort=sort_of(text), area=area_of(text))
         for a in out.asks
         if a.route in APP_KINDS
     )

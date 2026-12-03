@@ -206,6 +206,12 @@ class ProjectFacts(BaseModel):
     estimates: list[EstimateFacts] = []
     floor: list[FloorQuoteFact] = []  # 바닥 참고 금액(면적을 알 때)
     brief: dict[str, str] = {}  # 지금까지 모은 조건(도배 · 목공 브리프 칸)
+    # 내 공사 바꾸기 카드용: 공사 판(적용할 때 견줌) · 실측 요청 뒤인지 · v3 기본 정보가 있는지
+    rev: int | None = None
+    locked: bool = False
+    home: bool = False
+    floor_kind: Literal["maru", "deco"] | None = None
+    mokgong_items: list[str] = []
 
 
 # ---- 관문 ----
@@ -298,7 +304,7 @@ class CompareTable(BaseModel):
 class UiCard(BaseModel):
     kind: Literal[
         "calc", "visit_draft", "open_calendar", "grade_preview", "faq", "choices", "next_step",
-        "compare", "house", "vendors", "vendor_pick",
+        "compare", "house", "vendors", "vendor_pick", "confirm",
     ]  # fmt: skip
     title: str = ""
     text: str = ""

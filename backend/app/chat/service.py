@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import date
 
+from pydantic import ValidationError
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -192,13 +193,47 @@ async def ai_turn(user, body: AiTurnIn, today: date) -> AiTurnOut:
         return await _answer(user, body, today)
 
 
+async def _change(user, body: AiTurnIn, today: date):
+    """확인 카드 단추. [적용하기]만 공사를 바꾼다(project.service, 카드를 만들 때 본 rev일 때만).
+    [취소]는 아무것도 쓰지 않는다. 에이전트는 부르지 않는다."""
+    from app.agent.v3 import changes
+    from app.agent.v3.templates import CHANGE
+    from app.db import SessionLocal
+    from app.project import service as project_service
+    from app.project.schemas import HomeChange
+
+    if body.button is None or body.button.slot == changes.CANCEL:
+        return changes.result([CHANGE["cancelled"]])
+    if body.context.project_id is None:
+        return changes.result([CHANGE["no_project"]])
+    got = changes.parse(body.button.value)
+    if got is None:
+        return changes.result([CHANGE["bad"]])
+    steps, rev = got
+    try:
+        change = HomeChange.model_validate(changes.fields(steps))
+    except ValidationError:
+        return changes.result([CHANGE["bad"]])
+    try:
+        async with SessionLocal() as s:
+            await project_service.change_home(s, user, body.context.project_id, change, today, rev)
+    except AppError as exc:
+        if exc.code == "invalid":  # 까닭은 서비스가 정한 한국어 문장(입력값 없음)
+            where = [] if "화면" in exc.message else [CHANGE["where"]]
+            return changes.result([CHANGE["invalid"], exc.message, *where])
+        if exc.code in ("stale", "locked"):
+            return changes.result([CHANGE[exc.code]])
+        raise
+    return changes.result(changes.done_lines(steps), done=True)
+
+
 async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
     from app.agent import llm
-    from app.agent.v3 import context
+    from app.agent.v3 import changes, context
     from app.agent.v3.answer import KB
     from app.agent.v3.schemas import TurnContext
     from app.agent.v3.trades import BY_CODE
-    from app.agent.v3.turn import run_turn
+    from app.agent.v3.turn import fixed_turn, run_turn
     from app.chat import tools
     from app.config import settings
     from app.db import SessionLocal
@@ -267,11 +302,14 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
         except SQLAlchemyError:
             return None
 
-    res = await run_turn(
-        body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
-        load_vectors=load_vectors if vector_versions and ix.items else None, history=history,
-        memo=memo, load_vendors=load_vendors if facts is not None else None,
-    )  # fmt: skip
+    if body.button is not None and body.button.slot in (changes.APPLY, changes.CANCEL):
+        res = fixed_turn(await _change(user, body, today), ctx, [body.button.slot], memo)
+    else:
+        res = await run_turn(
+            body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
+            load_vectors=load_vectors if vector_versions and ix.items else None, history=history,
+            memo=memo, load_vendors=load_vendors if facts is not None else None,
+        )  # fmt: skip
     ans = res.answer
     chat_id, new_rev = body.chat_id, None
     if not ans.failed:

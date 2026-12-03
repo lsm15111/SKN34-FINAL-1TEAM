@@ -27,7 +27,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { askAi, newClientKey, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, newClientKey, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
 import type { ApiCompare, ApiFinalQuotes, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -535,6 +535,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       if (out.chat_id) setChatId(out.chat_id);
       const to = linkBoard(t, out, activeRef.current === from && from !== "all");
       setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, out, to } : x)));
+      if (button?.slot === APPLY_SLOT) startRefresh(() => router.refresh());
     } catch (e) {
       setAsks((a) => a.map((x, i) => (i === a.length - 1 ? { ...x, err: errorText(e) } : x)));
     }

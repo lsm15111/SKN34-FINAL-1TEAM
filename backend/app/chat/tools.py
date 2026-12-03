@@ -67,6 +67,8 @@ async def project_facts(
         t for t in ("dobae", "mokgong", "floor", "tile") if getattr(p.trades, t, None) is not None
     ]
     dobae = getattr(p.trades, "dobae", None)
+    floor = getattr(p.trades, "floor", None)
+    mokgong = getattr(p.trades, "mokgong", None)
     facts = ProjectFacts(
         stage="visit" if getattr(p, "locked", False) else "standard",
         area_m2=float(p.size.m2) if p.size.m2 is not None else None,
@@ -75,6 +77,11 @@ async def project_facts(
         grade=getattr(dobae, "grade", None),
         living="living" if getattr(p, "occupied", False) else "vacant",
         start_wish=p.when.start if p.when else None,
+        rev=p.rev,
+        locked=bool(getattr(p, "locked", False)),
+        home=p.home is not None,
+        floor_kind=getattr(floor, "kind", None),
+        mokgong_items=list(getattr(mokgong, "items", [])),
     )
     facts.standard = await _standard(s, user, project_id)
     facts.floor = floor_facts(p.size.m2, p.size.basis)

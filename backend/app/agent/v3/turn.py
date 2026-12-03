@@ -19,6 +19,7 @@ from app.agent.v3 import (
     agent_loop,
     agent_verify,
     apps,
+    changes,
     check,
     context,
     dispatch,
@@ -274,6 +275,17 @@ async def _app_turn(
     return TurnResult(check.final(ans), None, g.label, g.confidence, g.source, brief)
 
 
+def fixed_turn(
+    part: Part, ctx: TurnContext, parts: list[str], brief: tuple[str, ...]
+) -> TurnResult:
+    """서버가 한 일의 정해 둔 글(확인 카드 [적용하기] · [취소]). 관문 · 문맥 해석 · 담당을 부르지 않는다."""
+    ans = AgentAnswer(
+        sections=part.sections, cards=part.cards,
+        trace=Trace(route="guide", source="button", mode=ctx.mode, parts=parts, dropped=part.dropped),
+    )  # fmt: skip
+    return TurnResult(check.final(ans), None, None, None, "button", brief)
+
+
 def _ask_tasks(asks: tuple[context.Ask, ...], task: Task, *, own: bool = False) -> list[Task]:
     """문맥 해석이 나눈 물음을 그대로 조각으로(다시 나누지 않는다). 공종이 여럿인 물음은 공종마다 같은 글로.
 
@@ -489,6 +501,11 @@ async def run_turn(
         return await _app_turn(
             read.apps, read.gate, ctx, facts, load_vendors, read.brief, cant=read.cant
         )
+    if read is None and button is None and (wish := changes.asked(masked)) is not None:
+        # 문맥 해석이 없어도 분명한 공사 바꾸기 부탁은 확인 카드로(대신 못 한다고 하지 않아요)
+        found = (apps.App(changes.KIND, wish.named, wish=wish),)
+        g = GateResult(route="guide", confidence=None, source="rule")
+        return await _app_turn(found, g, ctx, facts, load_vendors, memo)
     brief = read.brief if read is not None else memo
     social = read.social if read is not None else ""
     if read is not None:

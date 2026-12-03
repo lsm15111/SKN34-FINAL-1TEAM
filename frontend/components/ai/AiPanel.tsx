@@ -4,11 +4,12 @@
 // - 같은 공사 화면 사이를 옮겨도 layout이 이 조각을 그대로 두면 대화가 이어져요(F7 A).
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AsidePanel } from "@/components/site/AsideSlot";
 import { Button } from "@/components/ui/Button";
 import { errorText } from "@/lib/backend/client";
-import { askAi, newClientKey, type AiButton, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
+import { APPLY_SLOT, askAi, newClientKey, type AiButton, type AiScreen, type AiTurnOut } from "@/lib/api/chat";
 import { AiAnswer } from "./AiAnswer";
 import s from "./ai.module.css";
 
@@ -53,6 +54,7 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [chatId, setChatId] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(false); // 서버 그림과 같게 시작하고, 열린 뒤 이 기기 기록을 봐요
@@ -89,6 +91,7 @@ export function AiPanel({ screen, projectId, ids, embed = false, draft }: {
       });
       if (out.chat_id) setChatId(out.chat_id);
       setMsgs((m) => [...m, { role: "ai", out }]);
+      if (button?.slot === APPLY_SLOT) router.refresh();
     } catch (e) {
       setError(errorText(e));
     } finally {

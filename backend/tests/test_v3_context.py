@@ -573,3 +573,48 @@ def test_brief_is_kept_for_an_answer_to_the_asked_slot(reads):
         waiting=WAIT,
     )
     assert r.text == "장판" and r.brief == ("반려동물: 강아지",)
+
+
+def test_change_words_open_the_change_card_with_the_customer_words(reads):
+    from app.agent.v3 import changes
+    from app.agent.v3.apps import App
+
+    text = "내 공사 평수 32평으로 바꿔 줘"
+    r = reads(out("new", "", ("change_project", [])), text=text)
+    assert r.alone and r.gate.route == "guide"
+    assert r.apps == (App("change_project", (), wish=changes.wish_of(text)),)
+    assert r.apps[0].wish.m2 == changes.wish_of(text).m2  # 숫자는 고객 말에서만
+
+
+def test_change_words_read_as_do_for_me_still_get_the_card(reads):
+    from app.agent.v3 import changes
+
+    r = reads(out("new", "", ("do_for_me", [])), text="도배 공정 추가해 줘")
+    assert r.alone and not r.social and r.apps[0].kind == changes.KIND
+    assert r.apps[0].wish.named == ("dobae",)
+    r = reads(out("new", "", ("do_for_me", [])), text="업체에 대신 전화해 주세요")
+    assert r.social == "do_for_me" and not r.apps
+
+
+def test_turn_answers_the_change_card_alone(monkeypatch):
+    from app.agent.v3 import changes
+    from app.agent.v3.apps import App
+    from app.agent.v3.schemas import GateResult
+
+    monkeypatch.setattr(settings, "agent_context", True)
+    text = "바닥 공정 빼 줘"
+    g = GateResult(route="guide", confidence=None, source="context")
+    wish = changes.wish_of(text)
+    _read_as(
+        monkeypatch,
+        context.Read(text, g, apps=(App(changes.KIND, ("floor",), wish=wish),), alone=True),
+    )
+    facts = ProjectFacts(
+        stage="standard", trades=["dobae", "floor"], area_m2=84.9, area_basis="supply",
+        grade="basic", floor_kind="maru", rev=2, home=True,
+    )  # fmt: skip
+    ctx = CTX.model_copy(update={"project_id": uuid.uuid4()})
+    r = asyncio.run(turn.run_turn(text, ctx, kb=KB, facts=facts))
+    card = r.answer.cards[0]
+    assert card.kind == "confirm" and card.choices[0].value == "drop:floor@2"
+    assert r.answer.trace.parts == ["app:change_project"] and r.answer.trace.prompts == []

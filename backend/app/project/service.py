@@ -9,6 +9,7 @@ import re
 import uuid
 from datetime import date
 
+from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -33,6 +34,7 @@ from app.project.schemas import (
     DobaeOut,
     EmdOut,
     FloorOut,
+    HomeChange,
     HomeInfoIn,
     HomeInfoOut,
     MokgongOut,
@@ -56,6 +58,7 @@ from app.shared.errors import AppError, app_error
 from app.shared.regions import emd_list, is_region, region_label
 
 LOCKED = "실측을 요청한 뒤에는 집 정보를 고칠 수 없어요."
+OLD_HOME = "이 공사는 기본 정보 화면에서 고쳐 주세요."
 Body = ProjectCreate | HomeInfoIn
 
 
@@ -324,6 +327,59 @@ async def update(
     if p.locked_at is not None:
         raise app_error("locked", LOCKED)
     await _validate(s, owner, data, today, project_id)
+    p.rev += 1
+    await repo.clear_parts(s, p.id)
+    await s.flush()
+    await _write(s, p, data)
+    await _commit(s)
+    return await _out(s, p)
+
+
+def _changed(home: HomeInfoOut, change: HomeChange) -> HomeInfoIn:
+    """지금 기본 정보에 바꿀 칸만 덮는다. 모양이 틀리면 422 invalid(입력값은 오류에 넣지 않는다)."""
+    data = home.model_dump(include=set(HomeInfoIn.model_fields))
+    if change.area_m2 is not None:
+        data["area_m2"] = change.area_m2
+    if change.area_basis is not None:
+        data["area_basis"] = change.area_basis
+    if change.add_dobae is not None:
+        data |= {"dobae": True, "grade": change.add_dobae}
+    if change.add_floor is not None:
+        data["floor"] = change.add_floor
+    if change.add_mokgong:
+        data["mokgong"] = list(dict.fromkeys([*data["mokgong"], *change.add_mokgong]))
+    for trade in change.drop:
+        if trade == "dobae":
+            data["dobae"] = False
+        elif trade == "floor":  # 마루를 빼면 범위 · 공간도 비운다
+            data |= {"floor": None, "floor_scope": "full", "floor_spaces": []}
+        else:  # 목공을 빼면 범위 · 공간도 비운다
+            data |= {"mokgong": [], "mokgong_scope": "full", "mokgong_spaces": []}
+    try:
+        return HomeInfoIn.model_validate(data)
+    except ValidationError as exc:
+        msg = next((e["msg"].removeprefix("Value error, ") for e in exc.errors()), None)
+        raise app_error("invalid", msg) from None
+
+
+async def change_home(
+    s: AsyncSession, owner: User, project_id: uuid.UUID, change: HomeChange, today: date, rev: int
+) -> ProjectOut:
+    """채팅 확인 카드의 [적용하기]: 지금 기본 정보에 바꿀 칸만 덮어 고친다(고치기와 같은 길).
+    카드를 만든 뒤 공사가 바뀌었으면(rev) 409 stale, 실측 요청 뒤면 409 locked, v2 공사는 422 invalid."""
+    p = await repo.get_for_update(s, project_id)
+    if p is None or p.owner_id != owner.id:
+        raise AppError(404, "not_found", "프로젝트를 찾을 수 없어요.")
+    if p.locked_at is not None:
+        raise app_error("locked", LOCKED)
+    if p.rev != rev:
+        raise app_error("stale")
+    spaces, trades, links, _ = await repo.parts(s, p.id)
+    home = _home(p, spaces, trades, links)
+    if home is None:
+        raise app_error("invalid", OLD_HOME)
+    data = _changed(home, change)
+    check_home(data, today)
     p.rev += 1
     await repo.clear_parts(s, p.id)
     await s.flush()

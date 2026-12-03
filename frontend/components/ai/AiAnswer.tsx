@@ -132,6 +132,15 @@ function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string;
     return own !== undefined ? <>{own}</> : <Vendors card={card} projectId={projectId} onPick={onPick} />;
   }
   if ((card.kind === "compare" || card.kind === "house") && card.table) return <Compare title={card.title} table={card.table} />;
+  if (card.kind === "confirm") {
+    // 바꾸기 전후 표 + [적용하기] · [취소]. 누르기 전에는 아무것도 바뀌지 않아요
+    return (
+      <>
+        {card.table ? <Compare title={card.title} table={card.table} /> : null}
+        <Choices choices={card.choices} projectId={projectId} onPick={onPick} />
+      </>
+    );
+  }
   if (card.kind === "visit_draft" && card.draft) {
     const d = card.draft;
     return (
