@@ -259,10 +259,18 @@ async def _answer(user, body: AiTurnIn, today: date) -> AiTurnOut:
         except SQLAlchemyError:
             return ()
 
+    async def load_vendors(trade: str):
+        # 업체 목록 · 골라 주기를 물을 때만 짧은 세션으로 읽는다(남의 공사는 위에서 404)
+        try:
+            async with SessionLocal() as s:
+                return await tools.vendor_facts(s, user, body.context.project_id, trade)
+        except SQLAlchemyError:
+            return None
+
     res = await run_turn(
         body.text, ctx, kb=kb, facts=facts, waiting=waiting, button=body.button,
         load_vectors=load_vectors if vector_versions and ix.items else None, history=history,
-        memo=memo,
+        memo=memo, load_vendors=load_vendors if facts is not None else None,
     )  # fmt: skip
     ans = res.answer
     chat_id, new_rev = body.chat_id, None

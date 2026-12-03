@@ -1,7 +1,7 @@
 // 재재 대화 → 보드 연동 시험(#197): pnpm test:unit
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { autoDone, boardStateFor, myVendorRows, boardTarget, clampTarget, stdSource, tradeQuery, withQuery, withTrade, cameFrom, CAME_KEYS, reviewState, vendorView, shortlistBody, compareBasis, scheduleState, quotesTarget, followNow, quoteAction, isWaiting, fitTrade, fitVendorOpen, scheduleRedirect, vendorWorkPath, pickRule, pickStateOf, requestSaid, tabVendors, threadOf, pickedOf, stuckSaid, stuckWhy, sendable, requestButton, type BoardAnswer } from "./boardLink.ts";
+import { autoDone, boardStateFor, myVendorRows, boardTarget, clampTarget, stdSource, tradeQuery, withQuery, withTrade, cameFrom, CAME_KEYS, reviewState, vendorView, shortlistBody, compareBasis, scheduleState, quotesTarget, followNow, quoteAction, isWaiting, fitTrade, fitVendorOpen, scheduleRedirect, vendorWorkPath, bulkPick, pickRule, pickStateOf, requestSaid, tabVendors, threadOf, pickedOf, stuckSaid, stuckWhy, sendable, requestButton, type BoardAnswer } from "./boardLink.ts";
 
 const A = (over: Partial<BoardAnswer> = {}): BoardAnswer => ({ notice: "", sections: [], cards: [], ...over });
 const V = [
@@ -122,6 +122,17 @@ test("실측을 요청한 업체는 담기 · 빼기를 막아요(요청 취소�
   const live = { ...open, live: new Set(["d1"]) };
   assert.deepEqual(pickRule(R(true), live), { add: false, remove: false });
   assert.deepEqual(pickRule(R(false), live), { add: false, remove: false });
+});
+
+test("골라 준 곳 한 번에 담기: 담은 곳 · 실측 중 · 가견적 없는 곳은 빼고 남은 칸만큼, 차례 그대로", () => {
+  const C = (vendor_id: string, shortlisted = false, state = "ok") => ({ vendor_id, shortlisted, state });
+  const rows = [C("a"), C("b", true), C("c", false, "no_estimate"), C("d"), C("e")];
+  const ids = (st: typeof open) => bulkPick(rows, st).map((v) => v.vendor_id);
+  assert.deepEqual(ids({ ...open, left: 3 }), ["a", "d", "e"]);
+  assert.deepEqual(ids(open), ["a", "d"]);
+  assert.deepEqual(ids({ ...open, live: new Set(["a"]) }), ["d", "e"]);
+  assert.deepEqual(ids({ ...open, left: 0 }), []);
+  assert.deepEqual(ids({ ...open, locked: true }), []);
 });
 
 test("실측 요청 안내: 실제로 보낸 업체만(일부 실패면 실패한 업체는 빼요)", () => {

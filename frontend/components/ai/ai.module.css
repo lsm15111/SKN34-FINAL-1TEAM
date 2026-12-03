@@ -36,3 +36,4 @@
 .embed { display: flex; flex-direction: column; gap: 8px; }
 .lead { font-size: var(--fs-lg); font-weight: 700; line-height: var(--mj-lh-title); letter-spacing: var(--mj-track-title); text-wrap: balance; }
 .vendor { border: 1px solid var(--mj-primary); border-radius: var(--radius); padding: var(--mj-space-12) var(--mj-space-16); display: flex; flex-direction: column; gap: var(--mj-space-8); background: var(--surface); }
+.vendorMeta { font-size: var(--fs-sm); color: var(--ink-sub); }

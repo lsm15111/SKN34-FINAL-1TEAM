@@ -19,13 +19,15 @@ from pydantic import BaseModel
 from app.agent import llm
 from app.agent.schemas import Turn
 from app.agent.v3 import check, policy
+from app.agent.v3.apps import KINDS as APP_KINDS
+from app.agent.v3.apps import App
 from app.agent.v3.gate import NEED_PROJECT, parts_of
 from app.agent.v3.llm_mode import _data as data_text
 from app.agent.v3.schemas import TEXT_MAX, GateResult, PolicyFlag, Route, View
 from app.agent.v3.trades import BY_CODE, TRADE_CODES
 from app.knowledge import bm25
 
-VERSION = "context_v5"
+VERSION = "context_v6"
 PROMPT = Path(__file__).with_name("prompts") / f"{VERSION}.md"
 MAX_SECONDS = 8  # 작은 모델이 느리면 3~6초. 넘으면 관문이 정한다
 # 지난 줄 상한. 고객 말은 모두, 답은 마지막 ANSWERS개만 ANSWER_TEXT자 · 그 앞은 ANSWER_HEAD자
@@ -46,8 +48,9 @@ Danger = Literal["gas", "electric", "fuel", "collapse", "co", "asbestos", "fire"
 class Ask(BaseModel):
     text: str
     route: Literal[
-        "trade", "guide", "quote_explanation", "schedule", "do_for_me", "out_of_scope", "ask_back"
-    ]
+        "trade", "guide", "quote_explanation", "schedule", "do_for_me", "out_of_scope", "ask_back",
+        "vendors", "pick_vendors",
+    ]  # fmt: skip
     trades: list[Literal[tuple(TRADE_CODES)]]  # type: ignore[valid-type]
 
 
@@ -84,6 +87,9 @@ class Read:
     brief: tuple[str, ...] = ()  # 고객 사정 메모(고객 말로 확인한 줄만)
     own: bool = False  # asks가 고객 말 그대로인지(새 질문)
     danger: tuple[str, ...] = ()  # 지금 겪는 위험. 있으면 안전 글만 답한다
+    apps: tuple[App, ...] = ()  # 앱이 하는 일(업체 목록 · 골라 주기)
+    cant: bool = False  # 앱 일과 함께 대신 못 하는 부탁(연락 · 결제 등)도 했는지
+    alone: bool = False  # 앱 일만 있는 말(담당을 부르지 않는다)
 
 
 @cache
@@ -234,7 +240,13 @@ async def read(
             confidence=None, source="waiting",
         )  # fmt: skip
         return Read(option_of(waiting, text), g, brief=brief)
-    got = _routed(out, has_project, flags)
+    apps = tuple(App(a.route, tuple(a.trades)) for a in out.asks if a.route in APP_KINDS)
+    rest = [a for a in out.asks if a.route not in APP_KINDS]
+    if apps and all(a.route in ("ask_back", "do_for_me") for a in rest):
+        cant = "safety" not in flags and any(a.route == "do_for_me" for a in rest)
+        g = GateResult(route="guide", policy=flags, confidence=None, source="context")
+        return Read(text, g, brief=brief, apps=apps, cant=cant, alone=True)
+    got = _routed(out.model_copy(update={"asks": rest}), has_project, flags)
     if got is None:
         return None
     said = text if out.kind == "new" else check.mask(out.standalone).strip()[:TEXT_MAX]
@@ -248,7 +260,7 @@ async def read(
         asks = tuple(a.model_copy(update={"text": _ask_text(a.text, said, known)}) for a in got[2])
     flags = list(dict.fromkeys([*flags, *policy.policy_of(said)]))
     g = GateResult(route=got[0], trades=got[1], policy=flags, confidence=None, source="context")
-    return Read(said, g, asks=asks, brief=brief, own=own and bool(asks))
+    return Read(said, g, asks=asks, brief=brief, own=own and bool(asks), apps=apps)
 
 
 def _squash(x: str) -> str:

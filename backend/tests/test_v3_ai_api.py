@@ -466,3 +466,24 @@ def test_turn_read_by_context_is_saved_without_a_confidence(api, monkeypatch):
     )[0]
     assert (row["intent_label"], row["intent_source"]) == ("orchestrator", "context")
     assert row["intent_confidence"] is None
+
+
+def test_pick_button_answers_with_vendors_the_calc_engine_picked(api):
+    """'업체 골라 줘' 단추: 서버가 이 집 업체를 읽어 계산 엔진 차례로 고르고, 담기는 하지 않는다."""
+    from tests.test_v3_visit_kit import customer, vendor
+    from tests.test_visit_request import listed
+
+    ids = {vendor(api, "maru@mitjip.test", "마루와벽"), vendor(api, "gyeol@mitjip.test", "결도배")}
+    listed(api, "hangyeol@mitjip.test", "한결인테리어")  # 가견적이 없으면 고르지 않아요
+    _, pid = customer(api)
+    button = {"route": "guide", "trade": "dobae", "slot": "app.pick_vendors"}
+    out = done(
+        ask(api, "도배 업체", context={"screen": "vendors", "project_id": pid}, button=button)
+    )
+    card = next(c for c in out["answer"]["cards"] if c["kind"] == "vendor_pick")
+    assert card["trade"] == "dobae" and {v["vendor_id"] for v in card["vendors"]} == ids
+    order = [(-sum(c["ok"] for c in v["checks"]), v["estimate_total"]) for v in card["vendors"]]
+    assert order == sorted(order)  # 맞춘 기준 수 → 가견적 낮은 순
+    assert card["vendors"][0]["checks"][0]["key"] == "estimate"
+    got = api.get(f"/projects/{pid}/vendors", params={"trade": "dobae"}).json()
+    assert got["shortlist"] == {"count": 0, "left": 3}  # AI는 담지 않아요

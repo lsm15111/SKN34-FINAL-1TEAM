@@ -89,6 +89,10 @@ export function pickRule(v: { vendor_id: string; shortlisted: boolean }, st: Pic
   if (st.locked || st.live.has(v.vendor_id)) return { add: false, remove: false };
   return v.shortlisted ? { add: false, remove: true } : { add: st.left > 0, remove: false };
 }
+/** 재재가 골라 준 곳을 한 번에 담을 업체(pickRule과 같은 규칙): 가견적이 있는 곳만, 받은 차례대로 남은 칸만큼 */
+export function bulkPick<T extends { vendor_id: string; shortlisted: boolean; state: string }>(rows: readonly T[], st: PickState): T[] {
+  return rows.filter((v) => v.state === "ok" && pickRule(v, st).add).slice(0, Math.max(st.left, 0));
+}
 
 /** 실측 요청 결과 한 줄: 서버가 실제로 만든 요청(created)의 업체만 넣어요. 하나도 못 보냈으면 null(#221 리뷰: 실패한 업체까지 성공 안내에 넣지 않게) */
 export function requestSaid(picked: { vendor_id: string; text: string }[], created: { vendor_id: string | null }[]): string | null {

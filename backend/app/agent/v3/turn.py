@@ -16,6 +16,7 @@ from app.agent.schemas import FAILED_TEXT, Turn
 from app.agent.v3 import (
     agent_loop,
     agent_verify,
+    apps,
     check,
     context,
     dispatch,
@@ -243,6 +244,33 @@ async def _llm(part: Part, kb: KB, question: str, *, multi: bool = False) -> tup
 type VectorLookup = Callable[[str], Awaitable[tuple[str, ...]]]
 
 
+async def _app_turn(
+    found: tuple[apps.App, ...],
+    g: GateResult,
+    ctx: TurnContext,
+    facts: ProjectFacts | None,
+    load: apps.VendorLookup | None,
+    brief: tuple[str, ...],
+    *,
+    cant: bool = False,
+) -> TurnResult:
+    """앱 일만 있는 말: 담당 · 글 다시 쓰기 없이 정해 둔 글과 업체 카드로 답한다."""
+    part = await apps.answer(found, facts, load)
+    if cant:
+        line = templates.SOCIAL["do_for_me"]
+        part.add(templates.section([line], route="guide"), f"{line}\n{templates.ALLOWED}")
+    trades = list(dict.fromkeys(t for a in found for t in a.trades))
+    ans = AgentAnswer(
+        sections=part.sections, cards=part.cards,
+        trace=Trace(
+            route=g.route, source=g.source, confidence=g.confidence, trades=trades,
+            policy=g.policy, mode=ctx.mode, parts=[f"app:{a.kind}" for a in found],
+            dropped=part.dropped,
+        ),
+    )  # fmt: skip
+    return TurnResult(check.final(ans), None, g.label, g.confidence, g.source, brief)
+
+
 def _ask_tasks(asks: tuple[context.Ask, ...], task: Task, *, own: bool = False) -> list[Task]:
     """문맥 해석이 나눈 물음을 그대로 조각으로(다시 나누지 않는다). 공종이 여럿인 물음은 공종마다 같은 글로.
 
@@ -389,9 +417,14 @@ async def run_turn(
     load_vectors: VectorLookup | None = None,
     history: list[Turn] | None = None,
     memo: tuple[str, ...] = (),
+    load_vendors: apps.VendorLookup | None = None,
 ) -> TurnResult:
     until = asyncio.get_running_loop().time() + TURN_SECONDS
     masked = check.mask(text or "").strip()[:TEXT_MAX]
+    if button is not None and button.slot in apps.BY_SLOT:  # 앱 일 단추는 관문 · 문맥 해석 없이
+        found = (apps.App(apps.BY_SLOT[button.slot], (button.trade,) if button.trade else ()),)
+        g = GateResult(route="guide", confidence=None, source="button")
+        return await _app_turn(found, g, ctx, facts, load_vendors, memo)
     customer = masked  # 문맥 해석이 풀어 쓰기 전의 고객 말
     ignored = gate_mod.ignore_words(facts)
     has_project = facts is not None
@@ -402,6 +435,10 @@ async def run_turn(
             masked, history or [], waiting=waiting, view=ctx.view, has_project=has_project,
             memo=memo,
         )  # fmt: skip
+    if read is not None and read.alone:
+        return await _app_turn(
+            read.apps, read.gate, ctx, facts, load_vendors, read.brief, cant=read.cant
+        )
     brief = read.brief if read is not None else memo
     social = read.social if read is not None else ""
     if read is not None:
@@ -597,6 +634,12 @@ async def run_turn(
         if looped:
             prompts = [agent_loop.VERSION, agent_verify.VERSION, *prompts]
             leak = "\n".join([*(agent_loop.system(c) for c in dict.fromkeys(looped)), leak])
+    if read is not None and read.apps:  # 담당 답 뒤에 앱 일 답(다시 쓰지 않는다)
+        extra = await apps.answer(read.apps, facts, load_vendors)
+        part.sections += extra.sections
+        part.cards += extra.cards
+        part.dropped += extra.dropped
+        names = [*names, *(f"app:{a.kind}" for a in read.apps)]
     ans = AgentAnswer(
         sections=part.sections, calc=part.calc, cards=part.cards, ask=part.ask,
         unknown=part.unknown, suggest=part.suggest[:3],

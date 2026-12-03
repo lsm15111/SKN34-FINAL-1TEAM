@@ -434,6 +434,23 @@ def test_do_for_me_gets_a_fixed_text_unless_it_is_dangerous(reads):
     assert (r.social, r.gate.trades) == ("", ["floor"])
 
 
+def test_app_asks_go_to_the_app_and_not_to_do_for_me(reads):
+    from app.agent.v3.apps import App
+
+    r = reads(out("new", "", ("pick_vendors", [])), text="업체 골라 줘")
+    assert r.alone and r.apps == (App("pick_vendors"),) and r.social == "" and not r.cant
+    assert (r.gate.route, r.gate.source, r.gate.confidence) == ("guide", "context", None)
+    # 연락은 대신 못 하지만 고르기는 앱이 해요
+    two = out("new", "", ("pick_vendors", ["floor"]), ("do_for_me", []))
+    r = reads(two, text="마루 업체 골라서 연락해 줘")
+    assert r.alone and r.cant and r.apps == (App("pick_vendors", ("floor",)),)
+    # 다른 물음이 함께 있으면 그 담당이 답하고 앱 일은 뒤에 붙어요
+    mixed = out("new", "", ("vendors", ["floor"]), ("trade", ["floor"]))
+    r = reads(mixed, text="마루 업체 보여 주고 강마루 장단점도 알려 줘")
+    assert not r.alone and r.apps == (App("vendors", ("floor",)),)
+    assert (r.gate.route, r.gate.trades) == ("trade", ["floor"])
+
+
 @pytest.mark.parametrize("kind", list(templates.SOCIAL))
 def test_turn_answers_social_words_without_more_calls(no_llm, monkeypatch, kind):
     monkeypatch.setattr(settings, "agent_context", True)

@@ -2,15 +2,18 @@
 // 숫자는 계산 엔진 값(calc)만 상자로 보이고, 이 조각은 계산하지 않아요. 링크는 믿집 화면 주소만 만들어요.
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { CalcBox, type CalcLine } from "@/components/ui/CalcBox";
-import { md } from "@/lib/format";
-import type { AiAnswer as Answer, AiButton, AiCalc, AiCard, AiChoice, AiTable } from "@/lib/api/chat";
+import { md, won } from "@/lib/format";
+import type { AiAnswer as Answer, AiButton, AiCalc, AiCard, AiChoice, AiTable, AiVendor } from "@/lib/api/chat";
 import s from "./ai.module.css";
 
-/** 재재 화면처럼 그 자리에서 여는 화면이 있으면 버튼 동작을 넘겨받아요(true면 옮기지 않아요, 2026-11-26) */
-export const AiActionContext = createContext<((action: string) => boolean) | null>(null);
+/** 재재 화면처럼 그 자리에서 여는 화면이 있으면 버튼 동작을 넘겨받아요(true면 옮기지 않아요, 2026-11-26).
+ *  choice는 누른 버튼(공정 등) */
+export const AiActionContext = createContext<((action: string, choice?: AiChoice) => boolean) | null>(null);
+/** 업체 카드처럼 화면이 지금 값으로 그릴 카드는 그 화면이 그려요(undefined면 여기 모양으로) */
+export const AiCardContext = createContext<((card: AiCard) => ReactNode | undefined) | null>(null);
 
 const ACTION_PATH: Record<string, (id?: string) => string> = {
   start: () => "/start",
@@ -39,12 +42,12 @@ function calcLine(c: AiCalc): CalcLine | null {
 function Choices({ choices, projectId, onPick }: { choices: AiChoice[]; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
   const handle = useContext(AiActionContext);
   // dry=true면 다룰 수 있는지만 봐요
-  const onAction = handle ? (a: string, dry: boolean) => (dry ? handle(`?${a}`) : handle(a)) : null;
+  const onAction = handle ? (c: AiChoice, dry: boolean) => (dry ? handle(`?${c.action}`, c) : handle(c.action!, c)) : null;
   return (
     <div className={s.choices}>
       {choices.map((c, i) => {
-        if (c.action && onAction?.(c.action, true)) {
-          return <Button key={i} variant="secondary" size="sm" onClick={() => onAction(c.action!, false)}>{c.text}</Button>;
+        if (c.action && onAction?.(c, true)) {
+          return <Button key={i} variant="secondary" size="sm" onClick={() => onAction(c, false)}>{c.text}</Button>;
         }
         if (c.action && ACTION_PATH[c.action]) {
           return <Button key={i} variant="secondary" size="sm" href={ACTION_PATH[c.action](projectId)}>{c.text}</Button>;
@@ -97,7 +100,31 @@ function VendorAsk({ lines }: { lines: string[] }) {
   );
 }
 
+// 업체 카드(목록 · 골라 준 곳): 화면이 따로 그리지 않을 때의 모양. 담기는 업체 칸에서 해요
+function Vendors({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+  const rows: AiVendor[] = card.vendors ?? [];
+  return (
+    <section className={s.compare} aria-label={card.title}>
+      {card.title ? <p className={s.draftTitle}>{card.title}</p> : null}
+      {rows.map((v) => (
+        <div key={v.vendor_id} className={s.compareRow}>
+          <p className={s.compareName}>{v.name}{v.shortlisted ? <span className={s.mute}> · 담음</span> : null}</p>
+          <p className={s.vendorMeta}>{v.rating ? `★ ${v.rating} · ` : ""}리뷰 {v.review_count}</p>
+          {v.checks.length ? <p className={s.vendorMeta}>{v.checks.map((x) => `${x.ok ? "✓" : "–"} ${x.label}`).join("  ")}</p> : null}
+          <p>{v.estimate_total != null ? <><span className={s.mute}>가견적</span><b className="mj-num">{won(v.estimate_total)}</b></> : <span className={s.mute}>실측 뒤 금액</span>}</p>
+        </div>
+      ))}
+      <Choices choices={card.choices} projectId={projectId} onPick={onPick} />
+    </section>
+  );
+}
+
 function UiCard({ card, projectId, onPick }: { card: AiCard; projectId?: string; onPick?: (text: string, b?: AiButton) => void }) {
+  const host = useContext(AiCardContext);
+  if (card.kind === "vendors" || card.kind === "vendor_pick") {
+    const own = host?.(card);
+    return own !== undefined ? <>{own}</> : <Vendors card={card} projectId={projectId} onPick={onPick} />;
+  }
   if ((card.kind === "compare" || card.kind === "house") && card.table) return <Compare title={card.title} table={card.table} />;
   if (card.kind === "visit_draft" && card.draft) {
     const d = card.draft;

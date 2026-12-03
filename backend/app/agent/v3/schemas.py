@@ -153,6 +153,35 @@ class EstimateFacts(BaseModel):
     separate: list[str] = []  # 따로 받는 줄 이름
 
 
+class VendorCheckFact(BaseModel):
+    key: str
+    label: str
+    ok: bool
+
+
+class VendorFact(BaseModel):
+    """업체 한 곳. 값은 업체 목록(visit.vendors_for) · 계산 엔진(vendor_score) 값 그대로."""
+
+    vendor_id: uuid.UUID
+    name: str
+    rating: str | None = None
+    review_count: int = 0
+    estimate_total: int | None = None  # 업체가 확인한 단가로 낸 가견적(부가세 포함)
+    checks: list[VendorCheckFact] = []
+    shortlisted: bool = False
+
+
+class VendorFacts(BaseModel):
+    """한 공정의 업체. 골라 줄 차례는 계산 엔진 vendor_score.pick(맞춘 기준 수 → 가견적)."""
+
+    trade: TradeCode
+    vendors: list[VendorFact] = []  # 담은 곳 먼저, 그다음 가견적 낮은 곳(담을 수 있는 곳만)
+    picks: list[VendorFact] = []  # 골라 줄 곳(남은 자리만큼)
+    labels: list[str] = []  # 그 공정에서 보는 기준 3가지
+    why: str | None = None
+    left: int = 0  # 더 담을 수 있는 자리
+
+
 class ProjectFacts(BaseModel):
     """에이전트에 넘기는 프로젝트 칸. 동 · 호 · 연락처는 넣지 않는다."""
 
@@ -260,7 +289,7 @@ class CompareTable(BaseModel):
 class UiCard(BaseModel):
     kind: Literal[
         "calc", "visit_draft", "open_calendar", "grade_preview", "faq", "choices", "next_step",
-        "compare", "house",
+        "compare", "house", "vendors", "vendor_pick",
     ]  # fmt: skip
     title: str = ""
     text: str = ""
@@ -268,6 +297,8 @@ class UiCard(BaseModel):
     calc: list[CalcBox] = []
     draft: DraftCard | None = None
     table: CompareTable | None = None
+    trade: TradeCode | None = None  # vendors · vendor_pick의 공정
+    vendors: list[VendorFact] = []  # 업체 목록 · 골라 준 곳(담기는 고객이 누른다)
 
 
 class AskSlot(BaseModel):

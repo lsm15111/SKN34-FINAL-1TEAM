@@ -12,7 +12,9 @@ export type AiChoice = { text: string; route?: AiRoute | null; trade?: string | 
 export type AiCalc = { label: string; ref: string; qty?: number | null; unit: string; unit_price?: number | null; amount?: number | null; in_total: boolean; note: string };
 export type AiDraft = { wish_start?: string | null; wish_end?: string | null; vendors: string[]; formula: string; recommend?: { vendor: string; day: string; half?: "am" | "pm" | null; basis: string } | null };
 export type AiTable = { cols: string[]; rows: { cells: string[]; cites: string[] }[]; sources: string[] };
-export type AiCard = { kind: "calc" | "visit_draft" | "open_calendar" | "grade_preview" | "faq" | "choices" | "next_step" | "compare" | "house"; title: string; text: string; choices: AiChoice[]; calc: AiCalc[]; draft?: AiDraft | null; table?: AiTable | null };
+/** 업체 카드 한 줄: 업체 목록 값 그대로(가견적은 업체가 확인한 단가로 낸 부가세 포함 금액) */
+export type AiVendor = { vendor_id: string; name: string; rating?: string | null; review_count: number; estimate_total?: number | null; checks: { key: string; label: string; ok: boolean }[]; shortlisted: boolean };
+export type AiCard = { kind: "calc" | "visit_draft" | "open_calendar" | "grade_preview" | "faq" | "choices" | "next_step" | "compare" | "house" | "vendors" | "vendor_pick"; title: string; text: string; choices: AiChoice[]; calc: AiCalc[]; draft?: AiDraft | null; table?: AiTable | null; trade?: string | null; vendors?: AiVendor[] };
 export type AiSource = { ref: string; title: string; kind: string };
 export type AiSection = { title: string; sentences: string[]; caution: string; tip: string; source: "card" | "extract" | "llm" | "template" | "calc"; route: AiRoute; trade?: string | null; sources: AiSource[] };
 export type AiAsk = { trade: string; slot: string; question: string; options: string[] };

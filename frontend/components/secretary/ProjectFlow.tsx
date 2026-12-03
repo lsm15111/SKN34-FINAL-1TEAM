@@ -27,7 +27,7 @@ import { PreWorkCheck } from "@/components/project/PreWorkCheck";
 import { donePhotoHref } from "@/components/schedule/v3text";
 import { Button } from "@/components/ui/Button";
 import { gwaWa, iGa as iga } from "@/components/vendors/text";
-import { askAi, newClientKey, type AiButton, type AiTurnOut } from "@/lib/api/chat";
+import { askAi, newClientKey, type AiButton, type AiCard, type AiChoice, type AiTurnOut, type AiVendor } from "@/lib/api/chat";
 import type { ApiCompare, ApiFinalQuotes, ApiOverview, ApiSchedule } from "@/lib/api/schedule";
 import type { ProjectVendors, ProjectVisits, VisitDraft, VisitProject } from "@/lib/api/visit";
 import { call, errorText, type Schemas } from "@/lib/backend/client";
@@ -35,7 +35,7 @@ import { send } from "@/lib/mock/v3b/client";
 import { MOCK_V3B } from "@/lib/mock/v3b/mode";
 import { dateSeoul, dateShort, euro, won } from "@/lib/format";
 import { sizeLabel, TRADE_ORDER, tradeLabel } from "@/lib/labels";
-import { autoDone, boardStateFor, boardTarget, clampTarget, stdSource, isWaiting, quotesTarget, followNow, quoteAction, tabVendors, withQuery, withTrade, fitTrade, fitVendorOpen, CAME_KEYS, CLOSED_VISITS, norm, pickRule, pickStateOf, pickedOf, sendable, stuckSaid, stuckWhy, type PickState } from "./boardLink";
+import { autoDone, boardStateFor, boardTarget, clampTarget, stdSource, isWaiting, quotesTarget, followNow, quoteAction, tabVendors, withQuery, withTrade, fitTrade, fitVendorOpen, CAME_KEYS, CLOSED_VISITS, norm, bulkPick, pickRule, pickStateOf, pickedOf, sendable, stuckSaid, stuckWhy, type PickState } from "./boardLink";
 import { FILTERS, SORTS, passes, tradeChecks, viewCards, type FilterKey, type SortKey, type TradeChecklist } from "./vendorView";
 import { checkLeft, finalSum, flowCards, sameHalf } from "./flowAll";
 import { Jaejae } from "./Jaejae";
@@ -52,7 +52,7 @@ import { CancelSheet } from "@/components/visit/CancelSheet";
 import { HalfCalendar } from "@/components/visit/HalfCalendar";
 import { scheduleViewOf, Windows, type Win, type WinData } from "./Windows";
 import { SiteInfoCard } from "@/components/project/SiteInfoCard";
-import { AiActionContext } from "@/components/ai/AiAnswer";
+import { AiActionContext, AiCardContext } from "@/components/ai/AiAnswer";
 import s from "./flow.module.css";
 
 type Pick = Schemas["VisitPickOut"];
@@ -397,28 +397,54 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       x?.shortlist?.left ?? MAX_PICK - listOf(t).filter((v) => v.shortlisted).length);
   };
   // 12/2 시안 10: 대화의 업체 카드는 이름 · ★ · 체크 · 가견적 · 자세히만(가견적 낮은 순 3곳, 담은 곳 먼저). 담기 · 빼기도 여기서
+  // pick이 false면 줄마다 담기 단추 대신 상태만(골라 준 곳은 아래 한 번에 담기)
+  const cvRow = (v: Card, t: Trade, pk: PickState, pick = true) => {
+    const ck = tradeChecks(v);
+    return (
+      <div key={v.vendor_id} role="listitem" className={v.shortlisted ? `${s.cvc} ${s.cvcOn}` : s.cvc}>
+        <b className={s.cvn}>{v.name}</b>
+        <span className={s.note}>{v.rating ? <><span className={s.star}>★</span> {v.rating} · </> : ""}리뷰 {v.review_count}</span>
+        <span className={s.vck}>{ck.items.map((x) => <span key={x.key} className={x.ok ? s.vckY : s.vckN}>{x.ok ? "✓" : "–"} {x.label}</span>)}</span>
+        <span className={s.cvp}>{v.estimate_total != null ? <b className="mj-num">{won(v.estimate_total)}</b> : <b>{stuckWhy(v.state, t) ?? "실측 뒤 금액"}</b>}
+          <button type="button" className={s.cvi} onClick={() => openVendor(v.vendor_id, t)} aria-label={`${v.name} 자세히`}>자세히 ›</button></span>
+        {pick ? <PickButton v={v} trade={t} pick={pk} pid={pid} busy={busy} act={act} />
+          : pk.live.has(v.vendor_id) ? <span className={s.note}>실측 요청한 업체</span> : v.shortlisted ? <span className={s.note}>담음</span> : null}
+      </div>
+    );
+  };
   const chatVendors = (t: Trade): ReactNode => {
     const list = listOf(t).filter((v) => v.state === "ok" || v.shortlisted);
     const top = [...list.filter((v) => v.shortlisted), ...viewCards(list.filter((v) => !v.shortlisted), "estimate", []).cards].slice(0, 3);
     if (!top.length) return null;
     const pk = pickOf(t);
+    return <div className={s.cv} role="list" aria-label={`${TRADE_WORD[t]} 업체`}>{top.map((v) => cvRow(v, t, pk))}</div>;
+  };
+  /** 재재가 골라 준 곳(계산 엔진 차례 그대로): 지금 업체 값으로 그리고 한 번에 담아요. 실측 요청은 따로 눌러요 */
+  const chatPicks = (t: Trade, rows: AiVendor[]): ReactNode | undefined => {
+    const live = listOf(t);
+    const cards = rows.flatMap((r) => live.filter((v) => v.vendor_id === r.vendor_id));
+    if (!cards.length) return undefined;
+    const pk = pickOf(t);
+    const todo = bulkPick(cards, pk);
+    const why = pk.locked ? `${TRADE_WORD[t]} 업체를 정해서 담기를 바꿀 수 없어요`
+      : cards.every((v) => v.shortlisted || pk.live.has(v.vendor_id)) ? "모두 담았어요"
+      : pk.left <= 0 ? "담을 자리가 없어요. 바꾸려면 담은 곳을 빼 주세요"
+      : "지금 담을 수 있는 곳이 없어요";
     return (
-      <div className={s.cv} role="list" aria-label={`${TRADE_WORD[t]} 업체`}>
-        {top.map((v) => {
-          const ck = tradeChecks(v);
-          return (
-            <div key={v.vendor_id} role="listitem" className={v.shortlisted ? `${s.cvc} ${s.cvcOn}` : s.cvc}>
-              <b className={s.cvn}>{v.name}</b>
-              <span className={s.note}>{v.rating ? <><span className={s.star}>★</span> {v.rating} · </> : ""}리뷰 {v.review_count}</span>
-              <span className={s.vck}>{ck.items.map((x) => <span key={x.key} className={x.ok ? s.vckY : s.vckN}>{x.ok ? "✓" : "–"} {x.label}</span>)}</span>
-              <span className={s.cvp}>{v.estimate_total != null ? <b className="mj-num">{won(v.estimate_total)}</b> : <b>{stuckWhy(v.state, t) ?? "실측 뒤 금액"}</b>}
-                <button type="button" className={s.cvi} onClick={() => openVendor(v.vendor_id, t)} aria-label={`${v.name} 자세히`}>자세히 ›</button></span>
-              <PickButton v={v} trade={t} pick={pk} pid={pid} busy={busy} act={act} />
-            </div>
-          );
-        })}
-      </div>
+      <>
+        <div className={s.cv} role="list" aria-label={`${TRADE_WORD[t]} 업체 골라 준 곳`}>{cards.map((v) => cvRow(v, t, pk, false))}</div>
+        {todo.length ? (
+          <div><Button size="sm" busy={busy === `pick:${t}`} disabled={!!busy} onClick={() => void pickAll(t, todo)}>{todo.length === 1 ? `${todo[0].name} 담기` : `이 ${todo.length}곳 담기`}</Button></div>
+        ) : <p className={s.note}>{why}</p>}
+      </>
     );
+  };
+  /** 재재 답의 업체 카드는 지금 업체 값으로 그려요(담기가 바로 보이게). 이 공사에 없는 공정 · 값이 없으면 답에 온 모양 그대로 */
+  const aiCard = (card: AiCard): ReactNode | undefined => {
+    const t = tradeKeys.find((x) => x === card.trade);
+    if (!t || !vendorsOf(t)) return undefined;
+    if (card.kind === "vendor_pick") return chatPicks(t, card.vendors ?? []);
+    return chatVendors(t) ?? undefined;
   };
   const sideCard = vSide ? listOf(vSide.trade).find((v) => v.vendor_id === vSide.vendorId) ?? null : null;
   /** AI 답 → 보드(#197, boardLink.ts): 업체 이름이면 그 업체 강조, 아니면 물은 말로 일정 · 업체 칸.
@@ -452,13 +478,13 @@ export function ProjectFlow({ data }: { data: FlowData }) {
   }
 
   /** AI 답 버튼(표준견적서 · 공정표 · 업체 · 실측 · 견적서)을 이 화면 창 · 보드로 열어요. '?동작'은 열 수 있는지만 물어요 */
-  function onAiAction(a: string): boolean {
+  function onAiAction(a: string, choice?: AiChoice): boolean {
     const dry = a.startsWith("?");
     const k = dry ? a.slice(1) : a;
     const run: Record<string, () => void> = {
       standard: () => (std ? setStdOpen(true) : toBoard(1)),
       plan: () => setWin({ kind: "plan" }),
-      vendors: () => toBoard(2),
+      vendors: () => toBoard(2, tradeKeys.find((x) => x === choice?.trade)),
       visits_new: () => toBoard(3), visits: () => toBoard(3), calendar: () => toBoard(3),
       quotes: () => toBoard(4),
     };
@@ -478,6 +504,22 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       if (line) setDone((x) => [...x, line]);
       startRefresh(() => router.refresh());
     } catch (e) { setErr(errorText(e)); } finally { setBusy(null); }
+  }
+
+  /** 골라 준 곳 한 번에 담기: 하나씩 담고, 못 담은 곳은 이유와 같이 알려요 */
+  async function pickAll(t: Trade, todo: Card[]) {
+    await act(`pick:${t}`, async () => {
+      const ok: string[] = [];
+      const miss: string[] = [];
+      let why: unknown = null;
+      for (const v of todo) {
+        try { await call("POST", `/projects/${pid}/shortlist`, { trade: t, vendor_id: v.vendor_id }); ok.push(v.name); }
+        catch (e) { miss.push(v.name); why ??= e; }
+      }
+      if (!ok.length) throw why;
+      if (miss.length) setErr(`${miss.join(" · ")}: ${errorText(why)}`);
+      return ok;
+    }, (out) => `${TRADE_WORD[t]} ${(out as string[]).join(" · ")} 담았어요`);
   }
 
   const asking = asks.length > 0 && !asks[asks.length - 1].out && !asks[asks.length - 1].err && asks[asks.length - 1].past == null;
@@ -1019,6 +1061,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
       <div className={s.body}>
         <section className={s.chat} aria-label={allOn ? "재재와 대화 · 전체" : multi ? `재재와 대화 · ${TRADE_WORD[active]}` : "재재와 대화"}>
           <AiActionContext.Provider value={onAiAction}>
+          <AiCardContext.Provider value={aiCard}>
           <div ref={logRef} className={`${s.msgs} ${s.log}`} role="log" aria-live="polite">
             {openedAt ? <p className={s.timeLine}>{openedAt}</p> : null}
             {shown.map((c, i) => {
@@ -1045,6 +1088,7 @@ export function ProjectFlow({ data }: { data: FlowData }) {
             {/* 새 말이 오면 여기까지 내려요(대화 칸 안에서만 스크롤) */}
             <div ref={end} />
           </div>
+          </AiCardContext.Provider>
           </AiActionContext.Provider>
           <div className={s.dock}>
             {restoreFail ? <p className="mj-error" role="alert">이전 대화를 불러오지 못했어요. <Button size="sm" variant="secondary" onClick={() => { setRestoreFail(false); setRestoreTry((n) => n + 1); }}>다시 불러오기</Button></p> : null}

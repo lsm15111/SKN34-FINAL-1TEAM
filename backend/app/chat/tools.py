@@ -26,6 +26,9 @@ from app.agent.v3.schemas import (
     StandardFacts,
     StandardLineFact,
     TradeTotalFact,
+    VendorCheckFact,
+    VendorFact,
+    VendorFacts,
     VendorRangeFact,
     VisitDraftFacts,
     VisitRecommendFact,
@@ -119,6 +122,46 @@ async def _estimates(s: AsyncSession, user: User, project_id: uuid.UUID) -> list
         for c in picked[:3]
         if c.estimate_total is not None
     ]
+
+
+async def vendor_facts(
+    s: AsyncSession, user: User, project_id: uuid.UUID, trade: str
+) -> VendorFacts | None:
+    """한 공정의 업체(업체 목록 API 값 그대로)와 골라 줄 곳(계산 엔진 vendor_score.pick, 남은 자리만큼)."""
+    from app.calc import vendor_score
+    from app.visit import service as visit_service
+
+    try:
+        lst = await visit_service.vendors_for(s, user, project_id, trade)
+    except AppError:
+        return None
+    cards = [*lst.local, *lst.nearby]
+    # 화면 업체 카드와 같은 차례: 담은 곳 먼저, 그다음 가견적 낮은 순(가까운 곳 · 주변 함께)
+    shown = visit_service.sort_cards(
+        [c for c in cards if c.state == "ok" or c.shortlisted], "estimate"
+    )
+    left = lst.shortlist.left if lst.shortlist else 0
+    picks = vendor_score.pick(trade, cards, n=min(vendor_score.PICK, left))
+    return VendorFacts(
+        trade=trade,
+        vendors=[_vendor(c) for c in sorted(shown, key=lambda c: not c.shortlisted)],
+        picks=[_vendor(x.card) for x in picks],
+        labels=[x.label for x in lst.checklist.items] if lst.checklist else [],
+        why=lst.checklist.why if lst.checklist else None,
+        left=left,
+    )
+
+
+def _vendor(c) -> VendorFact:
+    return VendorFact(
+        vendor_id=c.vendor_id,
+        name=c.name,
+        rating=None if c.rating is None else str(c.rating),
+        review_count=c.review_count,
+        estimate_total=c.estimate_total,
+        checks=[VendorCheckFact(key=x.key, label=x.label, ok=x.ok) for x in c.checks],
+        shortlisted=c.shortlisted,
+    )
 
 
 async def _standard(s: AsyncSession, user: User, project_id: uuid.UUID) -> StandardFacts | None:
